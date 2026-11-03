@@ -10,14 +10,14 @@ Reuses existing repo code as-is:
     - base.BaseModel.fit() / save_model() / load_model() to train/save/load
     - utils.robust_fit_ellipse for the ellipse-fitting step (both for
       building the HC18 training CSV and for the principal-axis fit)
-    - utils.load_xcf_points to read a .xcf image
+    - utils.clean_ux to remove the on-screen overlays of the Girona images
 
-Note: utils.load_xcf_points is used here instead of utils.load_xcf, because
-load_xcf only returns (names, data) while registration.py's
-skull_registration() unpacks 4 values (image, data, labels, points) -- that
-matches load_xcf_points, not load_xcf. registration.py itself still calls
-load_xcf and will raise on unpacking; that's a pre-existing bug independent
-of this file.
+The .xcf image is read by load_xcf_image() below instead of
+utils.load_xcf_points: that function reads project.layers (missing in current
+gimpformats) and normalises with utils.normalise, which needs a 3-D array.
+load_xcf_image uses raw_layers and the same normalisation as the HC18
+training data (datasets.SkullUSDataset): a global z-score repeated over 3
+channels.
 """
 import os
 import sys
@@ -34,7 +34,8 @@ from matplotlib.patches import Ellipse
 from torch.utils.data import DataLoader
 
 from models import SimpleUNet
-from utils import robust_fit_ellipse, load_xcf_points, ellipse_parameters
+from gimpformats.gimpXcfDocument import GimpDocument
+from utils import robust_fit_ellipse, ellipse_parameters, clean_ux
 from datasets import SkullUSDataset
 
 DATA_URL = 'https://zenodo.org/record/1327317/files/training_set.zip?download=1'
@@ -49,6 +50,17 @@ OUTPUT_ELLIPSE_DIR = './output_ellipse'
 OUTPUT_PRINCIPAL_AXIS = './output_principal_axis'
 OUTPUT_SKULL_IMAGE_DIR = './output_skull_image'
 OUTPUT_SKULL_DIR = './output_skull'
+
+def load_xcf_image(path):
+    """Image (Girona overlays removed) and its network input from an .xcf file.
+    Returns (image (H, W), data (3, H, W) float32)."""
+    layers = [l for l in GimpDocument(path).raw_layers if not l.isGroup]
+    named = [l for l in layers if '.dcm' in str(l.name).lower()]
+    layer = named[0] if named else layers[-1]      # the image is the bottom layer
+    image = clean_ux(np.array(layer.image)[..., 0])
+    z = (image - image.mean()) / image.std()
+    data = np.repeat(z[None], 3, axis=0).astype(np.float32)
+    return image, data
 
 """
 > HC18 training helpers
@@ -240,7 +252,7 @@ def setup(xcf_path, epochs=50, patience=10):
 
     masks = {}
     for subject in subjects:
-        image, data, _, _ = load_xcf_points(os.path.join(xcf_path, subject))
+        image, data = load_xcf_image(os.path.join(xcf_path, subject))
         plt.title(f"input data {subject}")
         # plt.imshow(data.transpose(1, 2, 0)), plt.show()
         with torch.no_grad():
@@ -280,7 +292,7 @@ def principal_axis(xcf_path, subject, mask, save=True):
 
     Returns: a, b, x0, y0, theta
     """
-    image, _, _, _ = load_xcf_points(os.path.join(xcf_path, subject))
+    image, _ = load_xcf_image(os.path.join(xcf_path, subject))
     a, b, x0, y0, theta = robust_fit_ellipse(mask)
 
     if save:
