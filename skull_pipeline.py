@@ -148,7 +148,7 @@ def get_dataloaders(
 
     return train_loader, val_loader
 
-def train_unet(epochs=50, patience=10, train_batch=8, test_batch=8):
+def train_unet(epochs=50, patience=50, train_batch=8, test_batch=8):
     device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
 
     train_loader, val_loader = get_dataloaders(
@@ -220,7 +220,7 @@ def save_ellipse_image(h, w, a, b, x0, y0, theta, output_path):
 
     cv2.imwrite(output_path, black_image)
 
-def setup(xcf_path, epochs=50, patience=10):
+def setup(xcf_path, epochs=50, patience=50):
     """
     1) Trains SimpleUNet on HC18 if models/unet.pt doesn't exist yet
        (downloading the dataset first if needed).
@@ -320,8 +320,8 @@ def write_ellipse_param_to_csv(results):
         writer.writeheader()
         writer.writerows(results)
 
-def main(xcf_path):
-    net, masks = setup(xcf_path)
+def main(xcf_path, epochs=50, patience=50):
+    net, masks = setup(xcf_path, epochs=epochs, patience=patience)
     ellipse_params = []
     skipped = []
     keys = ["a","b","x0","y0","theta"]
@@ -351,5 +351,15 @@ def main(xcf_path):
     write_ellipse_param_to_csv(ellipse_params)
 
 if __name__ == '__main__':
-    xcf_folder = sys.argv[1] if len(sys.argv) > 1 else 'girona_xcf'
-    main(xcf_folder)
+    import argparse
+    parser = argparse.ArgumentParser(
+        description='Skull segmentation (UNet trained on HC18) and ellipse fit.'
+    )
+    parser.add_argument('xcf_folder', nargs='?', default='girona_xcf')
+    # Defaults as in Mariano's HC18 training (registration.ipynb): 50 epochs,
+    # patience 50, i.e. no early stopping. Only used when models/unet.pt does
+    # not exist yet; delete it to retrain.
+    parser.add_argument('--epochs', type=int, default=50)
+    parser.add_argument('--patience', type=int, default=50)
+    args = parser.parse_args()
+    main(args.xcf_folder, epochs=args.epochs, patience=args.patience)
