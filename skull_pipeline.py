@@ -45,6 +45,7 @@ IM_SUFFIX = 'HC.png'
 CSV_NAME = 'parameters.csv'
 MODEL_DIR = 'models'
 MODEL_NAME = 'unet.pt'
+MIN_SKULL_PIXELS = 200  # a skull outline has thousands; less means "not found"
 
 OUTPUT_ELLIPSE_DIR = './output_ellipse'
 OUTPUT_PRINCIPAL_AXIS = './output_principal_axis'
@@ -266,7 +267,9 @@ def setup(xcf_path, epochs=50, patience=10):
         mask = mask.astype(np.uint8)
 
         masks[subject] = mask
-        print('Segmented skull : ', subject)
+        print('Segmented skull : {:<12} mask pixels {:>7d}  max probability {:.3f}'.format(
+            subject, int((mask > 0).sum()), float(seg.max())
+        ))
 
         # create skull color version
         image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
@@ -320,13 +323,31 @@ def write_ellipse_param_to_csv(results):
 def main(xcf_path):
     net, masks = setup(xcf_path)
     ellipse_params = []
+    skipped = []
     keys = ["a","b","x0","y0","theta"]
     for subject, mask in masks.items():
+        # An (almost) empty mask means the network found no skull outline
+        if int((mask > 0).sum()) < MIN_SKULL_PIXELS:
+            print('NO SKULL PREDICTED, skipped: {}'.format(subject))
+            skipped.append(subject)
+            continue
         results = {}
         results["name"] = subject
         results.update(zip(keys, principal_axis(xcf_path, subject, mask)))
         ellipse_params.append(results)
 
+    print('Ellipses fitted: {} of {} images ({} skipped)'.format(
+        len(ellipse_params), len(masks), len(skipped)
+    ))
+    if not ellipse_params:
+        raise SystemExit(
+            'The UNet predicted no skull outline in any image, so no ellipse '
+            'could be fitted. Check the "max probability" printed above: values '
+            'well below 0.5 mean the network is not trained (use a trained '
+            '{:} or train it longer; delete it to retrain).'.format(
+                os.path.join(MODEL_DIR, MODEL_NAME)
+            )
+        )
     write_ellipse_param_to_csv(ellipse_params)
 
 if __name__ == '__main__':
