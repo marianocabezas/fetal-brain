@@ -19,6 +19,8 @@
 #                      study images (skipped if the model exists)
 #   agreement          ISSUE 1: pairwise Dice, STAPLE, kappa (doctors + network)
 #   review             figures and hints for the problematic cases
+#   casebook           casebook.pdf: one page per case with the original image,
+#                      the consensus and every doctor's and the network's segmentation
 #   methods            ISSUE 2: EllipseNet vs HC18-UNet vs centre of mass vs
 #                      consensus axis
 #   overlays           biometry figures per case (EllipseNet frame)
@@ -40,7 +42,7 @@ HC18="${HC18:-HC18/training_set}"
 NET_OUT="${NET_OUT:-StudyPredictions/fcn-resnet50}"
 FORCE="${FORCE:-0}"
 
-ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review methods overlays figures"
+ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review casebook methods overlays figures"
 STEPS="${*:-$ALL_STEPS}"
 
 cd "$FETAL"
@@ -129,6 +131,12 @@ step_review() {
       --network "$NET_OUT" --dicom "$DICOM" --out problem_review
 }
 
+step_casebook() {
+  say "casebook (one page per case)"
+  run casebook python make_casebook.py "$STUDY" --network "$NET_OUT" --dicom "$DICOM" \
+      --agreement agreement_results_net --out casebook.pdf
+}
+
 step_methods() {
   say "methods (ISSUE 2)"
   need skull_ellipses.csv "run the ellipsenet_predict step"
@@ -155,4 +163,4 @@ for s in $STEPS; do
   case " $ALL_STEPS " in *" $s "*) "step_$s" ;; *) echo "unknown step: $s (valid: $ALL_STEPS)"; exit 1 ;; esac
 done
 say "finished: $STEPS"
-echo "Results: agreement_results_net/  problem_review/  method_comparison/  biometry_overlays/  figures/"
+echo "Results: agreement_results_net/  problem_review/  casebook.pdf  method_comparison/  biometry_overlays/  figures/"
