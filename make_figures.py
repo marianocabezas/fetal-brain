@@ -257,7 +257,7 @@ def fig2d(cl, out):
     for i, v in enumerate(counts.values):
         ax.text(v, i, ' {} ({:.0%})'.format(v, v / counts.sum()), va='center', fontsize=8)
     ax.invert_yaxis()
-    ax.set_xlabel('number of (case, observer) combinations')
+    ax.set_xlabel('number of images')
     ax.set_title('Issue 2 - consensus axis: which outlier rule was applied')
     save(fig, out, 'fig2d_consensus_rules.png')
 

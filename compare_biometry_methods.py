@@ -12,8 +12,10 @@ Compare three ways of computing the biometries on the same segmentations
               through its centre of mass, chosen by minimising the bounding-box
               aspect ratio. Gives the TCD only (compared with DTC).
 
-  consensus   one front-to-back axis per case and observer combined from the
-              three above, after an outlier step (--close-deg, default 10):
+  consensus   one front-to-back axis per image, used for every observer,
+              combined from the two skull ellipses and the centre-of-mass axis
+              of the doctors' consensus (STAPLE) cerebellum, after an outlier
+              step (--close-deg, default 10):
               all three close -> average all three; two close and the third
               not -> drop the third and average the two; all far apart -> use
               the one closest to the average of the other two. Axes are
@@ -36,8 +38,8 @@ Outputs in --out:
   observer_spread.csv     per measure and method: spread between observers
                           (SD across observers within a case), to judge
                           whether method differences matter
-  consensus_axis.csv      per case and observer: each method's axis angle,
-                          which rule was applied and which methods were kept
+  consensus_axis.csv      per image: each method's axis angle, which rule was
+                          applied and which methods were kept
   bland_altman_DTC.png    the method pairs for DTC/TCD
 Needs segmentation_agreement.py and fetal_biometry.py in the same folder.
 """
@@ -50,7 +52,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from segmentation_agreement import read_xcf, read_network, NETWORK
+from segmentation_agreement import read_xcf, read_network, staple, roi, NETWORK
 from fetal_biometry import Ellipse, measure, read_dicom, ellipse_frame_mm
 
 MEASURES = ['DTC', 'CM', 'PN', 'CSPV', 'CSPH']
@@ -222,6 +224,17 @@ def consensus_axis(cands, close_deg=10.0):
     return point, u, n, pn, kept, rule, {m: np.rad2deg(th[m]) % 180 for m in names}
 
 
+def doctors_consensus(masks):
+    """STAPLE consensus of the doctors' masks (as in segmentation_agreement)."""
+    st = np.stack(masks)
+    R = roi(st)
+    out = np.zeros(st.shape[1:], bool)
+    if R.any():
+        W, _, _ = staple(st[:, R])
+        out[R] = W >= 0.5
+    return out
+
+
 def measure_frame(masks, spacing, point, u, v, pn_centre):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
     from fetal_biometry import longest_parallel, longest_on_axis, longest_on_rays, Segment
@@ -286,44 +299,60 @@ def main():
             net = read_network(args.network, case, image.shape[:2])
             if net is not None:
                 ann[NETWORK] = net
-        for o, masks in ann.items():
-            if any(m.shape != image.shape[:2] for m in masks.values()):
+        for o in list(ann):
+            if any(m.shape != image.shape[:2] for m in ann[o].values()):
                 print('SIZE MISMATCH', case, o)
-                continue
-            cands = {}
+                del ann[o]
+
+        # One consensus axis per image, used for every observer: the two skull
+        # ellipses plus the centre-of-mass axis of the doctors' consensus
+        # cerebellum (not of each observer's own outline).
+        cands = {}
+        for method, ellipses in ell.items():
+            if case in ellipses:
+                c_mm, u_mm, _ = ellipse_frame_mm(ellipses[case], spacing)
+                cands[method] = (c_mm, u_mm, c_mm)
+        cer = [m['cerebellum'] for o, m in ann.items() if o != NETWORK and 'cerebellum' in m]
+        cons_cer = doctors_consensus(cer) if len(cer) >= 2 else (cer[0] if cer else None)
+        if cons_cer is not None and cons_cer.any():
+            _, c_px, long_px = compute_tcd(cons_cer, spacing, args.tcd_init, args.tcd_iters,
+                                           return_axis=True)
+            if c_px is not None:
+                # front-to-back axis = perpendicular (in mm) to the cerebellum's long axis
+                l_mm = long_px * np.asarray(spacing)
+                l_mm = l_mm / np.linalg.norm(l_mm)
+                cands['com'] = (c_px * np.asarray(spacing), np.array([-l_mm[1], l_mm[0]]), None)
+        frame = None
+        if cands:
+            point, u, v, pn, kept, rule, angles = consensus_axis(cands, args.close_deg)
+            frame = (point, u, v, pn)
+            cons_log.append(dict(case=case, rule=rule, kept='+'.join(kept),
+                                 com_from='consensus of {} doctors'.format(len(cer)),
+                                 consensus_deg=np.rad2deg(np.arctan2(u[1], u[0])) % 180,
+                                 **{'{}_deg'.format(m): a for m, a in angles.items()}))
+
+        for o, masks in ann.items():
             for method, ellipses in ell.items():
                 if case not in ellipses:
                     continue
                 for k, seg in measure(masks, spacing, ellipses[case]).items():
                     rows.append(dict(case=case, observer=o, method=method, measure=k,
                                      value_mm=seg.length_mm))
-                c_mm, u_mm, _ = ellipse_frame_mm(ellipses[case], spacing)
-                cands[method] = (c_mm, u_mm, c_mm)
             if 'cerebellum' in masks:
-                tcd, c_px, long_px = compute_tcd(masks['cerebellum'], spacing, args.tcd_init,
-                                                 args.tcd_iters, return_axis=True)
                 rows.append(dict(case=case, observer=o, method='com', measure='DTC',
-                                 value_mm=tcd))
-                if c_px is not None:
-                    # front-to-back axis = perpendicular (in mm) to the cerebellum's long axis
-                    l_mm = long_px * np.asarray(spacing)
-                    l_mm = l_mm / np.linalg.norm(l_mm)
-                    cands['com'] = (c_px * np.asarray(spacing), np.array([-l_mm[1], l_mm[0]]), None)
-            if cands:
-                point, u, v, pn, kept, rule, angles = consensus_axis(cands, args.close_deg)
-                for k, seg in measure_frame(masks, spacing, point, u, v, pn).items():
+                                 value_mm=compute_tcd(masks['cerebellum'], spacing,
+                                                      args.tcd_init, args.tcd_iters)))
+            if frame is not None:
+                for k, seg in measure_frame(masks, spacing, *frame).items():
                     rows.append(dict(case=case, observer=o, method='consensus', measure=k,
                                      value_mm=seg.length_mm))
-                cons_log.append(dict(case=case, observer=o, rule=rule, kept='+'.join(kept),
-                                     consensus_deg=np.rad2deg(np.arctan2(u[1], u[0])) % 180,
-                                     **{'{}_deg'.format(m): a for m, a in angles.items()}))
         print('done', case, '| missing ellipse:',
               [m for m, e in ell.items() if case not in e] or 'none')
 
     cl = pd.DataFrame(cons_log)
     cl.to_csv(os.path.join(args.out, 'consensus_axis.csv'), index=False)
     if len(cl):
-        print('\nConsensus axis: rule used (all cases and observers)')
+        print('\nConsensus axis (one per image): rule used')
         print(cl.rule.value_counts().to_string())
 
     long = pd.DataFrame(rows)
