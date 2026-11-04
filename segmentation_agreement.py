@@ -10,6 +10,11 @@ Area structures compared: cavum, cerebellum, cisterna magna, nuchal fold
 (layers 'cavum', 'cerebel'/'cerbel', 'cisterna magna', 'plec nucal').
 Line layers (midline, silvio) are skipped: Dice is not meaningful for lines.
 
+Reading: a drawn outline with a gap is closed by joining its loose ends before
+filling (otherwise only the stroke would count); empty layers count as not annotated; only the
+largest piece of each network prediction is kept. Every such change is listed
+in annotation_fixes.csv.
+
 1) Pairwise Dice, every observer against every other, per case and
    structure (network included if --network is given).
 2) STAPLE consensus per case and structure from the doctors only (never the
@@ -28,6 +33,7 @@ Line layers (midline, silvio) are skipped: Dice is not meaningful for lines.
 3 cisterna magna, 4 nuchal fold), same size as the XCF canvas.
 
 Outputs in --out:
+    annotation_fixes.csv        repaired outlines, empty layers, network pieces removed
     pairwise_dice.csv           case, structure, observer pair, Dice
     pairwise_summary.csv        per structure and pair: mean, SD, median, min, max
     network_vs_doctors.csv      per case: range of doctor-doctor Dice and where
@@ -54,9 +60,47 @@ NETWORK = 'network'
 
 
 # ----------------------------------------------------------------- reading
-def layer_mask(layer, canvas_hw):
+MAX_STROKE_PX = 12   # wider than this, an annotation is a filled region, not a drawn line
+
+
+def fill_outline(m, info=None):
+    """Fill a drawn region. If the outline has a gap, plain hole filling leaves
+    only the stroke (a ring). Then, and only if the annotation really is a thin
+    line, the two loose ends of the stroke are joined and the result filled.
+    Solid regions, including thin crescents, are returned unchanged."""
+    filled = binary_fill_holes(m)
+    if not m.any() or filled.sum() > 1.2 * m.sum():
+        return filled                       # solid already, or a closed outline that filled
+    from scipy.ndimage import distance_transform_edt, convolve
+    from skimage.morphology import skeletonize
+    import cv2
+    sk = skeletonize(m)
+    width = 2 * np.median(distance_transform_edt(m)[sk]) if sk.any() else 0
+    if width > MAX_STROKE_PX:
+        return filled                       # a filled region, not a line
+    nb = convolve(sk.astype(np.uint8), np.ones((3, 3), np.uint8), mode='constant') - 1
+    ends = np.column_stack(np.nonzero(sk & (nb == 1)))[:, ::-1]      # (x, y)
+    if len(ends) < 2:
+        return filled
+    pairs = sorted(((np.hypot(*(ends[i] - ends[j])), i, j)
+                    for i in range(len(ends)) for j in range(i + 1, len(ends))))
+    t = max(3, int(round(width)))
+    for gap, i, j in pairs[:10]:
+        bridged = m.astype(np.uint8).copy()
+        cv2.line(bridged, tuple(map(int, ends[i])), tuple(map(int, ends[j])), 1, t)
+        closed = binary_fill_holes(bridged > 0)
+        if closed.sum() > 1.5 * m.sum():
+            if info is not None:
+                info.update(issue='open outline closed', gap_px=round(float(gap), 1),
+                            area_before=int(filled.sum()), area_after=int(closed.sum()))
+            return closed
+    return filled
+
+
+def layer_mask(layer, canvas_hw, info=None):
     """Binary mask of one GIMP layer placed on the full canvas (layers can be
-    smaller than the canvas and offset), holes filled as in foetal_yago.py."""
+    smaller than the canvas and offset), filled as in foetal_yago.py, closing
+    small gaps in outlines first (see fill_outline)."""
     a = np.asarray(layer.image)
     m = a[..., -1] > 0 if (a.ndim == 3 and a.shape[2] in (2, 4)) else \
         (a.max(axis=-1) if a.ndim == 3 else a) > 0
@@ -65,11 +109,13 @@ def layer_mask(layer, canvas_hw):
     x0, y0 = int(getattr(layer, 'xOffset', 0) or 0), int(getattr(layer, 'yOffset', 0) or 0)
     ys, xs = slice(max(y0, 0), min(y0 + m.shape[0], H)), slice(max(x0, 0), min(x0 + m.shape[1], W))
     out[ys, xs] = m[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0]
-    return binary_fill_holes(out)
+    return fill_outline(out, info)
 
 
-def masks_from_layers(layers, canvas_hw, warn=None):
-    """dict structure -> mask from a list of GIMP layers."""
+def masks_from_layers(layers, canvas_hw, warn=None, log=None):
+    """dict structure -> mask from a list of GIMP layers. Empty layers are left
+    out (the structure counts as not annotated). Repairs and empty layers are
+    appended to log as dicts, if given."""
     masks = {}
     for layer in layers:
         name = str(layer.name).strip().lower()
@@ -82,11 +128,19 @@ def masks_from_layers(layers, canvas_hw, warn=None):
             continue
         if s in masks:
             raise ValueError('two layers for {} ({})'.format(s, layer.name))
-        masks[s] = layer_mask(layer, canvas_hw)
+        info = {}
+        m = layer_mask(layer, canvas_hw, info)
+        if not m.any():
+            if log is not None:
+                log.append(dict(structure=s, issue='empty layer: treated as not annotated'))
+            continue
+        if info and log is not None:
+            log.append(dict(structure=s, **info))
+        masks[s] = m
     return masks
 
 
-def read_xcf(path, warn=None):
+def read_xcf(path, warn=None, log=None):
     from gimpformats.gimpXcfDocument import GimpDocument
     doc = GimpDocument(path)
     layers = [l for l in doc.raw_layers if not l.isGroup]
@@ -94,10 +148,26 @@ def read_xcf(path, warn=None):
     if not W or not H:                         # fall back on the image layer
         img = [l for l in layers if '.dcm' in str(l.name).lower()] or layers[-1:]
         H, W = np.asarray(img[0].image).shape[:2]
-    return masks_from_layers(layers, (int(H), int(W)), warn)
+    return masks_from_layers(layers, (int(H), int(W)), warn, log)
 
 
-def read_network(folder, case, shape):
+def largest_piece(m, info=None):
+    """Keep the largest connected piece of a mask (the network sometimes adds
+    small stray blobs away from the structure)."""
+    from scipy.ndimage import label
+    lab, n = label(m)
+    if n <= 1:
+        return m
+    sizes = np.bincount(lab.ravel())[1:]
+    keep = lab == (np.argmax(sizes) + 1)
+    if info is not None:
+        info.update(issue='network: kept the largest of {} pieces'.format(n),
+                    area_before=int(m.sum()), area_after=int(keep.sum()))
+    return keep
+
+
+def read_network(folder, case, shape, log=None):
+    """Network label map -> dict structure -> mask, largest piece only."""
     import cv2
     path = os.path.join(folder, case + '.png')
     if not os.path.exists(path):
@@ -105,7 +175,13 @@ def read_network(folder, case, shape):
     lab = cv2.imread(path, cv2.IMREAD_UNCHANGED)
     if lab.shape[:2] != shape:
         raise ValueError('{}: network {} != annotation {}'.format(case, lab.shape[:2], shape))
-    return {s: lab == v for s, v in LABELS.items()}
+    out = {}
+    for s, v in LABELS.items():
+        info = {}
+        out[s] = largest_piece(lab == v, info)
+        if info and log is not None:
+            log.append(dict(structure=s, **info))
+    return out
 
 
 # ----------------------------------------------------------------- metrics
@@ -208,6 +284,7 @@ def main():
     print('Observers:', ', '.join(observers), '| cases:', len(cases))
 
     warn = set()
+    fixes = []
     pair_rows, cons_rows, kappa_rows, net_rows = [], [], [], []
     for case in cases:
         ann = {}
@@ -215,14 +292,18 @@ def main():
             path = os.path.join(args.root, o, case + '.xcf')
             if os.path.exists(path):
                 try:
-                    ann[o] = read_xcf(path, warn)
+                    log = []
+                    ann[o] = read_xcf(path, warn, log)
+                    fixes += [dict(case=case, observer=o, **r) for r in log]
                 except Exception as ex:
                     print('ERROR reading', path, ':', ex)
         if not ann:
             continue
         shape = next(iter(next(iter(ann.values())).values())).shape if any(ann.values()) else None
         if args.network and shape is not None:
-            net = read_network(args.network, case, shape)
+            log = []
+            net = read_network(args.network, case, shape, log)
+            fixes += [dict(case=case, observer=NETWORK, **r) for r in log]
             if net is not None:
                 ann[NETWORK] = net
 
@@ -275,6 +356,13 @@ def main():
 
     if warn:
         print('Ignored unknown layer names:', sorted(warn))
+    fx = pd.DataFrame(fixes, columns=['case', 'observer', 'structure', 'issue', 'gap_px',
+                                      'area_before', 'area_after'])
+    fx.to_csv(os.path.join(args.out, 'annotation_fixes.csv'), index=False)
+    if len(fx):
+        print('\nAnnotation fixes (details in annotation_fixes.csv):')
+        print(fx.assign(kind=fx.issue.str.replace(r' \d+ pieces', ' N pieces', regex=True))
+              .groupby(['kind', 'observer']).size().to_string())
     pw = pd.DataFrame(pair_rows)
     pw.to_csv(os.path.join(args.out, 'pairwise_dice.csv'), index=False)
     summ = (pw.groupby(['structure', 'obs1', 'obs2'])['dice']
