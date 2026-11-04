@@ -66,15 +66,15 @@ def shrink(img, max_px=420):
 
 
 def consensus_masks(ann):
-    """STAPLE consensus of the doctors per structure, over the same region as
-    segmentation_agreement (around everything any observer drew)."""
+    """STAPLE consensus of the doctors per structure, over the region around
+    the doctors' masks, as in segmentation_agreement."""
     docs = [o for o in ann if o != NETWORK]
     out = {}
     for s in STRUCTURES:
         ms = [ann[o][s] for o in docs if s in ann[o]]
         if len(ms) < 2:
             continue
-        R = roi(np.stack([ann[o][s] for o in ann if s in ann[o]]))
+        R = roi(np.stack(ms))
         full = np.zeros(ms[0].shape, bool)
         if R.any():
             W, _, _ = staple(np.stack(ms)[:, R])

@@ -40,12 +40,11 @@ PANEL_COLOURS = ['tab:orange', 'tab:green', 'tab:blue', 'tab:purple', 'tab:brown
                  'tab:pink', 'tab:olive', 'tab:cyan']
 
 
-def consensus_of(masks, roi_masks=None):
-    """STAPLE of a list of masks (doctors only), computed in the same region as
-    segmentation_agreement.py: around everything any observer drew
-    (roi_masks, the network included), so the values match its CSV."""
+def consensus_of(masks):
+    """STAPLE of a list of doctors' masks, computed in the region around those
+    masks only, as in segmentation_agreement.py, so the values match its CSV."""
     st = np.stack(masks)
-    R = roi(np.stack(roi_masks) if roi_masks else st)
+    R = roi(st)
     full = np.zeros(st.shape[1:], bool)
     if R.any():
         W, _, _ = staple(st[:, R])
@@ -187,8 +186,7 @@ def main():
             image, sp = read_dicom(dpath)
             spacing = np.array(sp)
         docs = [o for o in ann if o != NETWORK]
-        allm = lambda t: [ann[o][t] for o in ann if t in ann[o]]
-        cons = {t: consensus_of([ann[o][t] for o in docs if t in ann[o]], allm(t))
+        cons = {t: consensus_of([ann[o][t] for o in docs if t in ann[o]])
                 for t in STRUCTURES if sum(t in ann[o] for o in docs) >= 2}
         for s, gs in g.groupby('structure'):
             if s not in cons:
@@ -200,7 +198,7 @@ def main():
             refs = {}
             for o in ann:
                 if o in docs_s and len(docs_s) >= 3:
-                    refs[o] = consensus_of([ann[d][s] for d in docs_s if d != o], allm(s))
+                    refs[o] = consensus_of([ann[d][s] for d in docs_s if d != o])
                 else:
                     refs[o] = cons[s]
             bad = set(gs.observer)

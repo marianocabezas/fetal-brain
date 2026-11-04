@@ -333,7 +333,7 @@ def main():
             # 2-3) STAPLE consensus and agreement with it
             def consensus(raters):
                 st = np.stack([ann[o][s] for o in raters])
-                Rr = roi(np.stack([ann[o][s] for o in have]))
+                Rr = roi(st)        # region around these raters only: the network never shapes it
                 pm = level_to_prior(levels, raters)
                 W, pp, qq = staple(st[:, Rr], pm, args.prior_strength)
                 full = np.zeros(st.shape[1:], bool)
