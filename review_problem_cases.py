@@ -12,8 +12,10 @@ For every (case, structure) where someone's Dice vs the consensus is below
   - gives an automatic hint (empty / layer mix-up / different place /
     over- or under-segmented / boundary disagreement),
   - draws one figure: the image cropped around the structure, one panel per
-    observer (and the network) with its outline in colour and the consensus
-    in white; flagged panels have a red title.
+    observer (and the network) with its outline in colour and, in white, the
+    consensus it is compared with (the other doctors for a doctor, as in
+    consensus_agreement.csv; all doctors for the network); flagged panels
+    have a red title.
 
     python review_problem_cases.py "Estudi compartiu expertVSnoexpert" \
         --agreement agreement_results_net --network StudyPredictions/fcn-resnet50 \
@@ -38,10 +40,12 @@ PANEL_COLOURS = ['tab:orange', 'tab:green', 'tab:blue', 'tab:purple', 'tab:brown
                  'tab:pink', 'tab:olive', 'tab:cyan']
 
 
-def consensus_of(masks):
-    """STAPLE of a list of masks (doctors only), as in segmentation_agreement."""
+def consensus_of(masks, roi_masks=None):
+    """STAPLE of a list of masks (doctors only), computed in the same region as
+    segmentation_agreement.py: around everything any observer drew
+    (roi_masks, the network included), so the values match its CSV."""
     st = np.stack(masks)
-    R = roi(st)
+    R = roi(np.stack(roi_masks) if roi_masks else st)
     full = np.zeros(st.shape[1:], bool)
     if R.any():
         W, _, _ = staple(st[:, R])
@@ -72,7 +76,7 @@ def describe(mask, cons, other_cons, spacing):
     row['frac_on_other'] = on_other.get(best_other, np.nan) if best_other else np.nan
 
     if a == 0:
-        hint = 'empty: no annotation for this structure'
+        hint = 'empty: nothing segmented for this structure'
     elif c == 0:
         hint = 'no consensus (doctors did not agree it exists here)'
     elif best_other and row['frac_on_other'] > 0.5 and row['frac_on_consensus'] < 0.3:
@@ -80,6 +84,10 @@ def describe(mask, cons, other_cons, spacing):
     elif row['frac_on_consensus'] < 0.1:
         hint = 'drawn in a different place ({:.1f} {} from the consensus)'.format(
             row['centre_dist_mm'], 'mm' if spacing is not None else 'px')
+    elif (row['frac_on_consensus'] < 0.5 and ca is not None and cc is not None
+          and np.hypot(*(ca - cc)) > 0.5 * 2 * np.sqrt(c / np.pi)):
+        hint = 'largely a different region ({:.0%} of it on the consensus, centre {:.1f} {} away)'.format(
+            row['frac_on_consensus'], row['centre_dist_mm'], 'mm' if spacing is not None else 'px')
     elif row['area_ratio'] > 2:
         hint = 'over-segmented ({:.1f} x the consensus area)'.format(row['area_ratio'])
     elif row['area_ratio'] < 0.5:
@@ -104,12 +112,13 @@ def load_case(root, observers, case, network):
     return ann, shape
 
 
-def figure(path, image, ann, cons, s, flagged, scores, title):
+def figure(path, image, ann, refs, s, flagged, scores, title):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     obs = sorted(ann, key=lambda o: (o == NETWORK, o))
-    union = np.any([ann[o].get(s, np.zeros_like(cons)) for o in obs] + [cons], axis=0)
+    blank = np.zeros(next(iter(refs.values())).shape, bool)
+    union = np.any([ann[o].get(s, blank) for o in obs] + list(refs.values()), axis=0)
     ys, xs = np.nonzero(union)
     if len(xs) == 0:
         return
@@ -127,8 +136,9 @@ def figure(path, image, ann, cons, s, flagged, scores, title):
             ax.imshow(image[crop], cmap='gray')
         else:
             ax.imshow(np.zeros((y1 - y0, x1 - x0)), cmap='gray')
-        if cons.any():
-            ax.contour(cons[crop], levels=[0.5], colors='white', linewidths=1.5)
+        ref = refs.get(o, blank)
+        if ref.any():
+            ax.contour(ref[crop], levels=[0.5], colors='white', linewidths=1.5)
         m = ann[o].get(s)
         if m is not None and m.any():
             ax.contour(m[crop], levels=[0.5], colors=col, linewidths=1.8)
@@ -138,7 +148,8 @@ def figure(path, image, ann, cons, s, flagged, scores, title):
         ax.axis('off')
     for ax in axes[n:]:
         ax.axis('off')
-    fig.suptitle(title + '   (white = consensus of the doctors)', fontsize=11)
+    fig.suptitle(title + '   (white = consensus of the other doctors; for the network, of all doctors)',
+                 fontsize=11)
     fig.tight_layout()
     fig.savefig(path, dpi=110)
     plt.close(fig)
@@ -176,16 +187,26 @@ def main():
             image, sp = read_dicom(dpath)
             spacing = np.array(sp)
         docs = [o for o in ann if o != NETWORK]
-        cons = {t: consensus_of([ann[o][t] for o in docs if t in ann[o]])
+        allm = lambda t: [ann[o][t] for o in ann if t in ann[o]]
+        cons = {t: consensus_of([ann[o][t] for o in docs if t in ann[o]], allm(t))
                 for t in STRUCTURES if sum(t in ann[o] for o in docs) >= 2}
         for s, gs in g.groupby('structure'):
             if s not in cons:
                 continue
             others = {t: m for t, m in cons.items() if t != s}
+            docs_s = [d for d in docs if s in ann[d]]
+            # the consensus each observer is compared with: the other doctors
+            # (leave-one-out, as in consensus_agreement.csv), all doctors for the network
+            refs = {}
+            for o in ann:
+                if o in docs_s and len(docs_s) >= 3:
+                    refs[o] = consensus_of([ann[d][s] for d in docs_s if d != o], allm(s))
+                else:
+                    refs[o] = cons[s]
             bad = set(gs.observer)
             for o in sorted(bad):
                 m = ann.get(o, {}).get(s, np.zeros(shape, bool))
-                r = describe(m, cons[s], others, spacing)
+                r = describe(m, refs.get(o, cons[s]), others, spacing)
                 # does this observer have the same drawing in another of their own layers?
                 dup = [t for t in STRUCTURES if t != s and t in ann.get(o, {})
                        and m.any() and dice(m, ann[o][t]) > 0.8]
@@ -194,9 +215,9 @@ def main():
                 r.update(case=case, structure=s, observer=o)
                 rows.append(r)
                 print('{:>6} {:<15} {:<8} Dice {:.2f} -> {}'.format(case, s, o, r['dice'], r['hint']))
-            scores = {o: dice(ann[o][s], cons[s]) if s in ann[o] else np.nan for o in ann}
+            scores = {o: dice(ann[o][s], refs[o]) if s in ann[o] else np.nan for o in ann}
             figure(os.path.join(args.out, 'review_{}_{}.png'.format(case, s)),
-                   image, ann, cons[s], s, bad, scores, 'case {} - {}'.format(case, s))
+                   image, ann, refs, s, bad, scores, 'case {} - {}'.format(case, s))
 
     cols = ['case', 'structure', 'observer', 'dice', 'hint', 'area_px', 'consensus_area_px',
             'area_ratio', 'frac_on_consensus', 'centre_dist_mm', 'best_other_structure', 'frac_on_other']
