@@ -97,7 +97,7 @@ def fill_outline(m, info=None):
     return filled
 
 
-def layer_mask(layer, canvas_hw, info=None):
+def layer_mask(layer, canvas_hw, info=None, fill=True):
     """Binary mask of one GIMP layer placed on the full canvas (layers can be
     smaller than the canvas and offset), filled as in foetal_yago.py, closing
     small gaps in outlines first (see fill_outline)."""
@@ -109,7 +109,7 @@ def layer_mask(layer, canvas_hw, info=None):
     x0, y0 = int(getattr(layer, 'xOffset', 0) or 0), int(getattr(layer, 'yOffset', 0) or 0)
     ys, xs = slice(max(y0, 0), min(y0 + m.shape[0], H)), slice(max(x0, 0), min(x0 + m.shape[1], W))
     out[ys, xs] = m[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0]
-    return fill_outline(out, info)
+    return fill_outline(out, info) if fill else out
 
 
 def masks_from_layers(layers, canvas_hw, warn=None, log=None):
@@ -138,6 +138,23 @@ def masks_from_layers(layers, canvas_hw, warn=None, log=None):
             log.append(dict(structure=s, **info))
         masks[s] = m
     return masks
+
+
+def read_xcf_raw(path):
+    """dict structure -> layer as drawn (no filling), for measuring the brush stroke."""
+    from gimpformats.gimpXcfDocument import GimpDocument
+    doc = GimpDocument(path)
+    layers = [l for l in doc.raw_layers if not l.isGroup]
+    W, H = getattr(doc, 'width', None), getattr(doc, 'height', None)
+    if not W or not H:
+        img = [l for l in layers if '.dcm' in str(l.name).lower()] or layers[-1:]
+        H, W = np.asarray(img[0].image).shape[:2]
+    out = {}
+    for layer in layers:
+        s = LAYER_TO_STRUCTURE.get(str(layer.name).strip().lower())
+        if s is not None:
+            out[s] = layer_mask(layer, (int(H), int(W)), fill=False)
+    return out
 
 
 def read_xcf(path, warn=None, log=None):
