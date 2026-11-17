@@ -235,6 +235,67 @@ def doctors_consensus(masks):
     return out
 
 
+def list_study(root):
+    """Observer folders (those with .xcf files) and the sorted list of cases."""
+    observers = sorted(d for d in os.listdir(root)
+                       if os.path.isdir(os.path.join(root, d))
+                       and any(f.endswith('.xcf') for f in os.listdir(os.path.join(root, d))))
+    cases = sorted(set.union(*[{f[:-4] for f in os.listdir(os.path.join(root, o))
+                                if f.endswith('.xcf')} for o in observers]))
+    return observers, cases
+
+
+def load_case(root, observers, case, dicom, network=None):
+    """Image, pixel spacing and dict observer -> masks for one case (None if no DICOM)."""
+    dpath = os.path.join(dicom, case + '.dcm')
+    if not os.path.exists(dpath):
+        print('MISSING DICOM', case)
+        return None, None, None
+    image, spacing = read_dicom(dpath)
+    ann = {}
+    for o in observers:
+        xp = os.path.join(root, o, case + '.xcf')
+        if os.path.exists(xp):
+            ann[o] = read_xcf(xp)
+    if network:
+        net = read_network(network, case, image.shape[:2])
+        if net is not None:
+            ann[NETWORK] = net
+    for o in list(ann):
+        if any(m.shape != image.shape[:2] for m in ann[o].values()):
+            print('SIZE MISMATCH', case, o)
+            del ann[o]
+    return image, spacing, ann
+
+
+def case_frame(case, ann, spacing, ell, tcd_init=32, tcd_iters=1000, close_deg=10.0):
+    """One consensus axis per image, used for every observer: the two skull
+    ellipses plus the centre-of-mass axis of the doctors' consensus cerebellum
+    (not of each observer's own outline). Returns (frame, log entry) or (None, None)."""
+    cands = {}
+    for method, ellipses in ell.items():
+        if case in ellipses:
+            c_mm, u_mm, _ = ellipse_frame_mm(ellipses[case], spacing)
+            cands[method] = (c_mm, u_mm, c_mm)
+    cer = [m['cerebellum'] for o, m in ann.items() if o != NETWORK and 'cerebellum' in m]
+    cons_cer = doctors_consensus(cer) if len(cer) >= 2 else (cer[0] if cer else None)
+    if cons_cer is not None and cons_cer.any():
+        _, c_px, long_px = compute_tcd(cons_cer, spacing, tcd_init, tcd_iters, return_axis=True)
+        if c_px is not None:
+            # front-to-back axis = perpendicular (in mm) to the cerebellum's long axis
+            l_mm = long_px * np.asarray(spacing)
+            l_mm = l_mm / np.linalg.norm(l_mm)
+            cands['com'] = (c_px * np.asarray(spacing), np.array([-l_mm[1], l_mm[0]]), None)
+    if not cands:
+        return None, None
+    point, u, v, pn, kept, rule, angles = consensus_axis(cands, close_deg)
+    log = dict(case=case, rule=rule, kept='+'.join(kept),
+               com_from='consensus of {} doctors'.format(len(cer)),
+               consensus_deg=np.rad2deg(np.arctan2(u[1], u[0])) % 180,
+               **{'{}_deg'.format(m): a for m, a in angles.items()})
+    return (point, u, v, pn), log
+
+
 def measure_frame(masks, spacing, point, u, v, pn_centre):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
     from fetal_biometry import longest_parallel, longest_on_axis, longest_on_rays, Segment
@@ -277,59 +338,16 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     ell = {'ellipsenet': read_ellipses(args.ellipsenet), 'hc18_unet': read_ellipses(args.hc18)}
-    observers = sorted(d for d in os.listdir(args.root)
-                       if os.path.isdir(os.path.join(args.root, d))
-                       and any(f.endswith('.xcf') for f in os.listdir(os.path.join(args.root, d))))
-    cases = sorted(set.union(*[{f[:-4] for f in os.listdir(os.path.join(args.root, o))
-                                if f.endswith('.xcf')} for o in observers]))
+    observers, cases = list_study(args.root)
 
     rows, cons_log = [], []
     for case in cases:
-        dpath = os.path.join(args.dicom, case + '.dcm')
-        if not os.path.exists(dpath):
-            print('MISSING DICOM', case)
+        image, spacing, ann = load_case(args.root, observers, case, args.dicom, args.network)
+        if ann is None:
             continue
-        image, spacing = read_dicom(dpath)
-        ann = {}
-        for o in observers:
-            xp = os.path.join(args.root, o, case + '.xcf')
-            if os.path.exists(xp):
-                ann[o] = read_xcf(xp)
-        if args.network:
-            net = read_network(args.network, case, image.shape[:2])
-            if net is not None:
-                ann[NETWORK] = net
-        for o in list(ann):
-            if any(m.shape != image.shape[:2] for m in ann[o].values()):
-                print('SIZE MISMATCH', case, o)
-                del ann[o]
-
-        # One consensus axis per image, used for every observer: the two skull
-        # ellipses plus the centre-of-mass axis of the doctors' consensus
-        # cerebellum (not of each observer's own outline).
-        cands = {}
-        for method, ellipses in ell.items():
-            if case in ellipses:
-                c_mm, u_mm, _ = ellipse_frame_mm(ellipses[case], spacing)
-                cands[method] = (c_mm, u_mm, c_mm)
-        cer = [m['cerebellum'] for o, m in ann.items() if o != NETWORK and 'cerebellum' in m]
-        cons_cer = doctors_consensus(cer) if len(cer) >= 2 else (cer[0] if cer else None)
-        if cons_cer is not None and cons_cer.any():
-            _, c_px, long_px = compute_tcd(cons_cer, spacing, args.tcd_init, args.tcd_iters,
-                                           return_axis=True)
-            if c_px is not None:
-                # front-to-back axis = perpendicular (in mm) to the cerebellum's long axis
-                l_mm = long_px * np.asarray(spacing)
-                l_mm = l_mm / np.linalg.norm(l_mm)
-                cands['com'] = (c_px * np.asarray(spacing), np.array([-l_mm[1], l_mm[0]]), None)
-        frame = None
-        if cands:
-            point, u, v, pn, kept, rule, angles = consensus_axis(cands, args.close_deg)
-            frame = (point, u, v, pn)
-            cons_log.append(dict(case=case, rule=rule, kept='+'.join(kept),
-                                 com_from='consensus of {} doctors'.format(len(cer)),
-                                 consensus_deg=np.rad2deg(np.arctan2(u[1], u[0])) % 180,
-                                 **{'{}_deg'.format(m): a for m, a in angles.items()}))
+        frame, log = case_frame(case, ann, spacing, ell, args.tcd_init, args.tcd_iters, args.close_deg)
+        if log is not None:
+            cons_log.append(log)
 
         for o, masks in ann.items():
             for method, ellipses in ell.items():
