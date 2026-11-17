@@ -23,6 +23,10 @@
 #                      the consensus and every doctor's and the network's segmentation
 #   methods            ISSUE 2: EllipseNet vs HC18-UNet vs centre of mass vs
 #                      consensus axis
+#   outline_check      stroke width of each doctor's outlines, and DTC/CM recomputed on
+#                      the stroke's centre line and inner edge (needs hand_measurements.csv)
+#   biometry_casebook  biometry_casebook.pdf: where each automatic biometry is measured,
+#                      per case and observer, with the hand values (needs hand_measurements.csv)
 #   overlays           biometry figures per case (EllipseNet frame)
 #   figures            final figures for both issues
 #
@@ -40,9 +44,10 @@ ANNOT="${ANNOT:-Anotacions 2026Anna}"
 DICOM="${DICOM:-Cerebel_dicom_anonim}"
 HC18="${HC18:-HC18/training_set}"
 NET_OUT="${NET_OUT:-StudyPredictions/fcn-resnet50}"
+HAND="${HAND:-hand_measurements.csv}"
 FORCE="${FORCE:-0}"
 
-ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review casebook methods overlays figures"
+ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review casebook methods outline_check biometry_casebook overlays figures"
 STEPS="${*:-$ALL_STEPS}"
 
 cd "$FETAL"
@@ -146,6 +151,20 @@ step_methods() {
       --network "$NET_OUT" --out method_comparison
 }
 
+step_outline_check() {
+  say "outline check (stroke width and DTC/CM on the stroke's centre line)"
+  if [ ! -e "$HAND" ]; then echo "   skipped: $HAND not found"; return; fi
+  run outline_check python outline_check.py "$STUDY" --dicom "$DICOM" \
+      --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv --hand "$HAND" --out outline_check
+}
+
+step_biometry_casebook() {
+  say "biometry casebook (one page per case)"
+  if [ ! -e "$HAND" ]; then echo "   skipped: $HAND not found"; return; fi
+  run biometry_casebook python make_biometry_casebook.py "$STUDY" --dicom "$DICOM" --network "$NET_OUT" \
+      --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv --hand "$HAND" --out biometry_casebook.pdf
+}
+
 step_overlays() {
   say "biometry overlays"
   need skull_ellipses.csv "run the ellipsenet_predict step"
@@ -163,4 +182,4 @@ for s in $STEPS; do
   case " $ALL_STEPS " in *" $s "*) "step_$s" ;; *) echo "unknown step: $s (valid: $ALL_STEPS)"; exit 1 ;; esac
 done
 say "finished: $STEPS"
-echo "Results: agreement_results_net/  problem_review/  casebook.pdf  method_comparison/  biometry_overlays/  figures/"
+echo "Results: agreement_results_net/  problem_review/  casebook.pdf  method_comparison/  outline_check/  biometry_casebook.pdf  biometry_overlays/  figures/"
