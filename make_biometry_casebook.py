@@ -52,15 +52,28 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
     axis_px = np.array([c - L * du, c + L * du])
 
     obs = sorted(o for o in ann if o != NETWORK) + ([NETWORK] if NETWORK in ann else [])
-    fig, axes = plt.subplots(2, 3, figsize=(11.69, 8.27))
-    for ax, o in zip(axes.ravel(), obs):
+    # Panels are placed at exact positions (inches), so the title above and the two lines of
+    # values below each image always fit, whatever the shape of the crop.
+    W, H = 11.69, 8.27
+    top_in, bottom_in, side_in, extra_in = 0.95, 0.60, 0.35, 0.85
+    aspect = (x1 - x0) / (y1 - y0)
+    avail = H - top_in - bottom_in
+    pw = min((W - 2 * side_in) / 3 - 0.10, (avail / 2 - extra_in) * aspect)
+    ph = pw / aspect
+    gap_x = (W - 2 * side_in - 3 * pw) / 2
+    fig = plt.figure(figsize=(W, H))
+    for i, o in enumerate(obs):
+        r, col = divmod(i, 3)
+        left = side_in + col * (pw + gap_x)
+        top = H - top_in - r * (ph + extra_in)
+        ax = fig.add_axes([left / W, (top - ph) / H, pw / W, ph / H])
         ax.imshow(small, cmap='gray', vmin=0, vmax=1, extent=(x0 - 0.5, x1 - 0.5, y1 - 0.5, y0 - 0.5),
                   interpolation='nearest')
-        for s in STRUCTURES:
-            m = ann[o].get(s)
+        for st in STRUCTURES:
+            m = ann[o].get(st)
             if m is not None and m.any():
                 for cnt in find_contours(m[y0:y1, x0:x1].astype(float), 0.5):
-                    ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color=STRUCT_COLOURS[s], lw=0.6, alpha=0.8)
+                    ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color=STRUCT_COLOURS[st], lw=0.6, alpha=0.8)
         ax.plot(axis_px[:, 0], axis_px[:, 1], color='white', lw=0.8, ls='--', alpha=0.7)
         segs = measure_frame(ann[o], spacing, *frame)
         lines = []
@@ -75,18 +88,15 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
             lines.append('%s %s%s' % (k, val, '' if not np.isfinite(hv) else ' (%.1f)' % hv))
         ax.set_xlim(x0, x1); ax.set_ylim(y1, y0)
         ax.set_xticks([]); ax.set_yticks([])
-        ax.set_title('Network (segmentation)' if o == NETWORK else '%s (annotation)' % o, fontsize=10)
-        ax.text(0.5, -0.02, '   '.join(lines[:3]) + '\n' + '   '.join(lines[3:]), transform=ax.transAxes,
+        ax.set_title('Network (segmentation)' if o == NETWORK else '%s (annotation)' % o, fontsize=10, pad=4)
+        ax.text(0.5, -0.025, '   '.join(lines[:3]) + '\n' + '   '.join(lines[3:]), transform=ax.transAxes,
                 ha='center', va='top', fontsize=7.5)
-    for ax in axes.ravel()[len(obs):]:
-        ax.axis('off')
     handles = [Line2D([0], [0], color=MCOL[k], lw=2.5, label=k) for k in MEASURES] + \
               [Line2D([0], [0], color='0.4', lw=1, ls='--', label='skull axis')]
-    fig.legend(handles=handles, loc='upper right', ncol=6, fontsize=8, frameon=False)
-    fig.suptitle('Case %s' % case, x=0.02, ha='left', fontsize=14, fontweight='bold')
+    fig.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.99, 0.985), ncol=6, fontsize=8, frameon=False)
+    fig.text(0.02, 0.975, 'Case %s' % case, ha='left', va='top', fontsize=14, fontweight='bold')
     fig.text(0.02, 0.012, 'Automatic value in mm, hand measurement by the same doctor in brackets. '
              + '; '.join(MDESC[k] for k in MEASURES) + '.', fontsize=6.5, va='bottom', wrap=True)
-    fig.tight_layout(rect=(0, 0.04, 1, 0.94))
     pdf.savefig(fig, dpi=150)
     plt.close(fig)
 
