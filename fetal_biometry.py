@@ -7,7 +7,9 @@ major axis and "vertical" is perpendicular to it. All values are in mm.
 
     DTC   longest vertical segment anywhere in the cerebellum
     CM    cisterna magna cut by the major axis of the skull ellipse
-    PN    longest piece of nuchal fold cut by a ray from the ellipse centre
+    PN    nuchal fold thickness: median, over the rays from the ellipse centre that
+          cross the fold, of the piece each ray cuts (PN_MODE = 'longest' gives the
+          longest piece instead, the definition used before)
     CSPV  longest vertical segment anywhere in the cavum
     CSPH  cavum cut by the major axis of the skull ellipse
 
@@ -236,6 +238,78 @@ def longest_on_rays(mask, spacing, centre):
     return seg if seg.length_mm > 0 else Segment(np.nan)
 
 
+PN_MODE = 'median'          # 'median' (default) or 'longest' (previous definition)
+
+
+def _runs_per_line(mask, spacing, origins, dirs, t_min, t_max, h, chunk=256):
+    """For each line origin + t*dir (mm), its longest contiguous run inside the mask:
+    lengths (mm) and end points (pixels), one per line (length 0 if it misses)."""
+    sx, sy = spacing
+    H, W = mask.shape
+    ts = np.arange(t_min, t_max + h, h)
+    lengths = np.zeros(len(origins))
+    p0s = np.full((len(origins), 2), np.nan)
+    p1s = np.full((len(origins), 2), np.nan)
+    for i in range(0, len(origins), chunk):
+        o = origins[i:i + chunk]
+        d = dirs[i:i + chunk] if dirs.ndim == 2 else np.broadcast_to(dirs, o.shape)
+        X = (o[:, None, 0] + ts[None] * d[:, None, 0]) / sx
+        Y = (o[:, None, 1] + ts[None] * d[:, None, 1]) / sy
+        xi, yi = np.rint(X).astype(int), np.rint(Y).astype(int)
+        ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+        inside = np.zeros(X.shape, bool)
+        inside[ok] = mask[yi[ok], xi[ok]]
+        run = np.zeros(len(o), int)
+        best_len = np.zeros(len(o), int)
+        best_end = np.zeros(len(o), int)
+        for j in range(inside.shape[1]):
+            run = (run + 1) * inside[:, j]
+            better = run > best_len
+            best_len[better] = run[better]
+            best_end[better] = j
+        hit = best_len > 0
+        t0 = ts[np.clip(best_end - best_len + 1, 0, len(ts) - 1)] - h / 2
+        t1 = ts[best_end] + h / 2
+        lengths[i:i + len(o)] = best_len * h
+        p0s[i:i + len(o)][hit] = ((o + t0[:, None] * d) / (sx, sy))[hit]
+        p1s[i:i + len(o)][hit] = ((o + t1[:, None] * d) / (sx, sy))[hit]
+    return lengths, p0s, p1s
+
+
+def median_on_rays(mask, spacing, centre):
+    """Median, over the rays from centre that cross the mask, of the longest piece
+    each ray cuts (mm). The segment returned is the ray whose piece is closest to
+    the median, for drawing."""
+    if not mask.any():
+        return Segment(np.nan)
+    sx, sy = spacing
+    h = STEP_PX * min(sx, sy)
+    ys, xs = np.nonzero(mask)
+    r = np.hypot(xs * sx - centre[0], ys * sy - centre[1])
+    r_max = r.max() + max(sx, sy)
+    dphi = h / r_max                      # same rays as longest_on_rays
+    phi = np.arange(0, 2 * np.pi, dphi)
+    dirs = np.column_stack([np.cos(phi), np.sin(phi)])
+    origins = np.broadcast_to(centre, dirs.shape)
+    lengths, p0s, p1s = _runs_per_line(mask, spacing, origins, dirs, 0.0, r_max, h)
+    hit = lengths > 0
+    if not hit.any():
+        return Segment(np.nan)
+    med = float(np.median(lengths[hit]))
+    k = np.flatnonzero(hit)[np.argmin(np.abs(lengths[hit] - med))]
+    return Segment(med, tuple(p0s[k]), tuple(p1s[k]))
+
+
+def nuchal_fold(mask, spacing, centre, mode=None):
+    """PN with the definition chosen by mode (default PN_MODE)."""
+    mode = mode or PN_MODE
+    if mode == 'longest':
+        return longest_on_rays(mask, spacing, centre)
+    if mode == 'median':
+        return median_on_rays(mask, spacing, centre)
+    raise ValueError('PN mode must be median or longest, not %r' % mode)
+
+
 def measure(masks, spacing, ellipse):
     """All biometries for one case. masks: dict name -> bool array."""
     c, u, v = ellipse_frame_mm(ellipse, spacing)
@@ -244,7 +318,7 @@ def measure(masks, spacing, ellipse):
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
         'CM':   longest_on_axis(get('cisterna_magna'), spacing, c, u),
-        'PN':   longest_on_rays(get('nuchal_fold'), spacing, c),
+        'PN':   nuchal_fold(get('nuchal_fold'), spacing, c),
         'CSPV': longest_parallel(get('cavum'), spacing, v),
         'CSPH': longest_on_axis(get('cavum'), spacing, c, u),
     }

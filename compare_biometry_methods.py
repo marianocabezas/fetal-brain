@@ -298,13 +298,13 @@ def case_frame(case, ann, spacing, ell, tcd_init=32, tcd_iters=1000, close_deg=1
 
 def measure_frame(masks, spacing, point, u, v, pn_centre):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
-    from fetal_biometry import longest_parallel, longest_on_axis, longest_on_rays, Segment
+    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, Segment
     empty = np.zeros((1, 1), bool)
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
         'CM':   longest_on_axis(get('cisterna_magna'), spacing, point, u),
-        'PN':   (longest_on_rays(get('nuchal_fold'), spacing, pn_centre)
+        'PN':   (nuchal_fold(get('nuchal_fold'), spacing, pn_centre)
                  if pn_centre is not None else Segment(np.nan)),
         'CSPV': longest_parallel(get('cavum'), spacing, v),
         'CSPH': longest_on_axis(get('cavum'), spacing, point, u),
@@ -330,11 +330,15 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--network')
     p.add_argument('--out', default='method_comparison')
+    p.add_argument('--pn', choices=['median', 'longest'], default='median',
+                   help='PN definition: median of the ray cuts (default) or the longest cut (previous)')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0,
                    help='axes closer than this (degrees) count as agreeing')
     args = p.parse_args()
+    import fetal_biometry
+    fetal_biometry.PN_MODE = args.pn
     os.makedirs(args.out, exist_ok=True)
 
     ell = {'ellipsenet': read_ellipses(args.ellipsenet), 'hc18_unet': read_ellipses(args.hc18)}

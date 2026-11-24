@@ -29,7 +29,7 @@ MCOL = {'DTC': (0.0, 0.70, 0.0), 'CM': (0.0, 0.55, 1.0), 'PN': (0.9, 0.0, 0.9),
         'CSPV': (1.0, 0.80, 0.0), 'CSPH': (1.0, 0.45, 0.0)}
 MDESC = {'DTC': 'DTC: longest vertical segment across the cerebellum',
          'CM': 'CM: cisterna magna cut along the skull axis',
-         'PN': 'PN: longest piece of the nuchal fold cut by a ray from the skull centre',
+         'PN': 'PN: median length of the nuchal fold cut by the rays from the skull centre (the ray drawn is the one closest to the median)',
          'CSPV': 'CSPV: longest vertical segment across the cavum',
          'CSPH': 'CSPH: cavum cut along the skull axis'}
 
@@ -110,10 +110,16 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--hand', help='hand_measurements.csv: case, observer, measure, value_mm')
     p.add_argument('--out', default='biometry_casebook.pdf')
+    p.add_argument('--pn', choices=['median', 'longest'], default='median',
+                   help='PN definition: median of the ray cuts (default) or the longest cut (previous)')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0)
     args = p.parse_args()
+    import fetal_biometry
+    fetal_biometry.PN_MODE = args.pn
+    if args.pn == 'longest':
+        MDESC['PN'] = 'PN: longest piece of the nuchal fold cut by a ray from the skull centre'
 
     import matplotlib
     matplotlib.use('Agg')
