@@ -46,6 +46,7 @@ HC18="${HC18:-HC18/training_set}"
 NET_OUT="${NET_OUT:-StudyPredictions/fcn-resnet50}"
 HAND="${HAND:-hand_measurements.csv}"
 PN="${PN:-midline}"    # PN definition: midline (default), median or longest (earlier)
+REGION="${REGION:-interior}"   # CM and CSPV on the dark interior (default) or the whole outline (mask)
 FORCE="${FORCE:-0}"
 
 ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review casebook methods outline_check biometry_casebook overlays figures"
@@ -149,7 +150,7 @@ step_methods() {
   need OOO_ellipse_params.csv "run the hc18unet step"
   run methods python compare_biometry_methods.py "$STUDY" --dicom "$DICOM" \
       --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv \
-      --network "$NET_OUT" --pn "$PN" --out method_comparison
+      --network "$NET_OUT" --pn "$PN" --region "$REGION" --out method_comparison
 }
 
 step_outline_check() {
@@ -163,7 +164,7 @@ step_biometry_casebook() {
   say "biometry casebook (one page per case)"
   if [ ! -e "$HAND" ]; then echo "   skipped: $HAND not found"; return; fi
   run biometry_casebook python make_biometry_casebook.py "$STUDY" --dicom "$DICOM" --network "$NET_OUT" \
-      --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv --hand "$HAND" --pn "$PN" --out biometry_casebook.pdf
+      --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv --hand "$HAND" --pn "$PN" --region "$REGION" --out biometry_casebook.pdf
 }
 
 step_overlays() {

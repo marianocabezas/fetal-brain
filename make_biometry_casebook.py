@@ -28,9 +28,9 @@ MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 MCOL = {'DTC': (0.0, 0.70, 0.0), 'CM': (0.0, 0.55, 1.0), 'PN': (0.9, 0.0, 0.9),
         'CSPV': (1.0, 0.80, 0.0)}
 MDESC = {'DTC': 'DTC: longest vertical segment across the cerebellum',
-         'CM': 'CM: cisterna magna cut along the skull axis',
+         'CM': 'CM: dark interior of the cisterna magna cut along the skull axis',
          'PN': 'PN: nuchal fold cut along the skull axis (the midline)',
-         'CSPV': 'CSPV: longest vertical segment of the cavum where the skull axis crosses it'}
+         'CSPV': 'CSPV: longest vertical segment of the dark interior of the cavum where the skull axis crosses it'}
 
 
 def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
@@ -73,8 +73,16 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
             if m is not None and m.any():
                 for cnt in find_contours(m[y0:y1, x0:x1].astype(float), 0.5):
                     ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color=STRUCT_COLOURS[st], lw=0.6, alpha=0.8)
+        import fetal_biometry
+        if fetal_biometry.REGION == 'interior':
+            for st in ('cisterna_magna', 'cavum'):          # dark interior used for CM and CSPV
+                m = ann[o].get(st)
+                if m is not None and m.any():
+                    inner = fetal_biometry.region(m, image, spacing)
+                    for cnt in find_contours(inner[y0:y1, x0:x1].astype(float), 0.5):
+                        ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color='white', lw=0.6, ls=':', alpha=0.9)
         ax.plot(axis_px[:, 0], axis_px[:, 1], color='white', lw=0.8, ls='--', alpha=0.7)
-        segs = measure_frame(ann[o], spacing, *frame)
+        segs = measure_frame(ann[o], spacing, *frame, image=image)
         lines = []
         for k in MEASURES:
             sg = segs[k]
@@ -95,6 +103,7 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
     fig.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.99, 0.985), ncol=6, fontsize=8, frameon=False)
     fig.text(0.02, 0.975, 'Case %s' % case, ha='left', va='top', fontsize=14, fontweight='bold')
     fig.text(0.02, 0.012, 'Automatic value in mm, hand measurement by the same doctor in brackets. '
+             + ('Dotted white: dark interior used for CM and CSPV. ' if __import__('fetal_biometry').REGION == 'interior' else '')
              + '; '.join(MDESC[k] for k in MEASURES) + '.', fontsize=6.5, va='bottom', wrap=True)
     pdf.savefig(fig, dpi=150)
     plt.close(fig)
@@ -111,12 +120,18 @@ def main():
     p.add_argument('--out', default='biometry_casebook.pdf')
     p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
                    help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
+    p.add_argument('--region', choices=['interior', 'mask'], default='interior',
+                   help='CM and CSPV on the dark interior of the structure (default) or on the whole outline')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0)
     args = p.parse_args()
     import fetal_biometry
     fetal_biometry.PN_MODE = args.pn
+    fetal_biometry.REGION = args.region
+    if args.region == 'mask':
+        MDESC['CM'] = 'CM: cisterna magna cut along the skull axis'
+        MDESC['CSPV'] = 'CSPV: longest vertical segment of the cavum where the skull axis crosses it'
     if args.pn == 'longest':
         MDESC['PN'] = 'PN: longest piece of the nuchal fold cut by a ray from the skull centre'
     elif args.pn == 'median':

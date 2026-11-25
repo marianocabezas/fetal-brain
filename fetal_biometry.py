@@ -17,6 +17,13 @@ major axis and "vertical" is perpendicular to it. All values are in mm.
 
 CM and PN are measured on the major-axis line itself (through the ellipse
 centre); if that line misses the structure the value is NaN, and so is CSPV.
+
+CM and CSPV are measured on the dark (fluid) interior of the cisterna magna and
+the cavum, not on the whole outline (REGION = 'interior', the default when the
+image is given): pixels inside the outline that are darker than an Otsu
+threshold computed on the image inside the outline plus a 1 mm margin; bright
+holes smaller than 1 mm2 inside the dark region are filled and only the largest
+dark connected region is kept. REGION = 'mask' measures the whole outline.
 The horizontal length of the cavum (CSPH) is no longer measured.
 
 Segments are contiguous runs inside the structure: a line that leaves the
@@ -55,7 +62,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 import pydicom
-from scipy.ndimage import binary_fill_holes
+from scipy.ndimage import binary_fill_holes, binary_dilation, label as nd_label
 from skimage.morphology import skeletonize
 
 STRUCTURES = ['cavum', 'cerebellum', 'cisterna_magna', 'nuchal_fold']
@@ -340,6 +347,51 @@ def width_across_axis(mask, spacing, point, u, v):
     return best_seg
 
 
+REGION = 'interior'         # CM and CSPV on the dark interior ('interior') or the whole outline ('mask')
+
+
+def to_gray(image):
+    g = np.asarray(image, float)
+    return g.mean(axis=-1) if g.ndim == 3 else g
+
+
+def dark_interior(mask, image, spacing, margin_mm=1.0, min_area_mm2=1.0):
+    """Dark part of a structure: pixels of mask darker than an Otsu threshold
+    computed on the image inside mask plus a margin_mm band around it. Bright holes
+    smaller than min_area_mm2 are filled, and only the largest dark connected region
+    (the fluid) is kept, so dark tissue elsewhere in the outline does not count.
+    Returns (interior, threshold); the mask itself if there is no image or no contrast."""
+    from skimage.filters import threshold_otsu
+    if image is None or not mask.any():
+        return mask, np.nan
+    g = to_gray(image)
+    r = max(1, int(round(margin_mm / min(spacing))))
+    vals = g[binary_dilation(mask, iterations=r)]
+    if np.ptp(vals) < 1e-6:
+        return mask, np.nan
+    thr = float(threshold_otsu(vals))
+    dark = mask & (g < thr)
+    min_px = max(1, int(round(min_area_mm2 / (spacing[0] * spacing[1]))))
+    holes = binary_fill_holes(dark) & ~dark
+    lab, n = nd_label(holes)
+    if n:
+        sizes = np.bincount(lab.ravel())
+        dark |= np.isin(lab, np.flatnonzero(sizes < min_px)) & (lab > 0)
+    dark &= mask
+    lab, n = nd_label(dark)
+    if n > 1:                      # the fluid is the largest dark region; drop dark tissue elsewhere in the outline
+        sizes = np.bincount(lab.ravel()); sizes[0] = 0
+        dark = lab == int(np.argmax(sizes))
+    return dark, thr
+
+
+def region(mask, image, spacing):
+    """The part of the structure that CM and CSPV are measured on (see REGION)."""
+    if REGION == 'interior' and image is not None:
+        return dark_interior(mask, image, spacing)[0]
+    return mask
+
+
 def nuchal_fold(mask, spacing, axis_point, axis_dir, ray_centre=None, mode=None):
     """PN with the definition chosen by mode (default PN_MODE): 'midline' cuts the
     fold along the axis line; 'median' and 'longest' use rays from ray_centre."""
@@ -354,16 +406,17 @@ def nuchal_fold(mask, spacing, axis_point, axis_dir, ray_centre=None, mode=None)
     raise ValueError('PN mode must be midline, median or longest, not %r' % mode)
 
 
-def measure(masks, spacing, ellipse):
-    """All biometries for one case. masks: dict name -> bool array."""
+def measure(masks, spacing, ellipse, image=None):
+    """All biometries for one case. masks: dict name -> bool array; image: the
+    ultrasound image, used for the dark interior of CM and CSPV (see REGION)."""
     c, u, v = ellipse_frame_mm(ellipse, spacing)
     empty = np.zeros((1, 1), bool)
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
-        'CM':   longest_on_axis(get('cisterna_magna'), spacing, c, u),
+        'CM':   longest_on_axis(region(get('cisterna_magna'), image, spacing), spacing, c, u),
         'PN':   nuchal_fold(get('nuchal_fold'), spacing, c, u, c),
-        'CSPV': width_across_axis(get('cavum'), spacing, c, u, v),
+        'CSPV': width_across_axis(region(get('cavum'), image, spacing), spacing, c, u, v),
     }
 
 
@@ -494,7 +547,7 @@ def run_case(case, img, spacing, masks, skull, ellipses, overlay_dir):
         e = fit_ellipse_to_mask(skull)
     else:
         raise ValueError(f"{case}: no skull ellipse (give --ellipse-csv or a skull mask)")
-    res = measure(masks, spacing, e)
+    res = measure(masks, spacing, e, img)
     if overlay_dir:
         os.makedirs(overlay_dir, exist_ok=True)
         save_overlay(os.path.join(overlay_dir, case + '_biometry.png'), img, masks, e, res, case)

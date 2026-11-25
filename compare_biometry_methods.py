@@ -296,16 +296,16 @@ def case_frame(case, ann, spacing, ell, tcd_init=32, tcd_iters=1000, close_deg=1
     return (point, u, v, pn), log
 
 
-def measure_frame(masks, spacing, point, u, v, pn_centre):
+def measure_frame(masks, spacing, point, u, v, pn_centre, image=None):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
-    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, width_across_axis, Segment
+    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, width_across_axis, region, Segment
     empty = np.zeros((1, 1), bool)
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
-        'CM':   longest_on_axis(get('cisterna_magna'), spacing, point, u),
+        'CM':   longest_on_axis(region(get('cisterna_magna'), image, spacing), spacing, point, u),
         'PN':   nuchal_fold(get('nuchal_fold'), spacing, point, u, pn_centre),
-        'CSPV': width_across_axis(get('cavum'), spacing, point, u, v),
+        'CSPV': width_across_axis(region(get('cavum'), image, spacing), spacing, point, u, v),
     }
 
 
@@ -330,6 +330,8 @@ def main():
     p.add_argument('--out', default='method_comparison')
     p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
                    help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
+    p.add_argument('--region', choices=['interior', 'mask'], default='interior',
+                   help='CM and CSPV on the dark interior of the structure (default) or on the whole outline')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0,
@@ -337,6 +339,7 @@ def main():
     args = p.parse_args()
     import fetal_biometry
     fetal_biometry.PN_MODE = args.pn
+    fetal_biometry.REGION = args.region
     os.makedirs(args.out, exist_ok=True)
 
     ell = {'ellipsenet': read_ellipses(args.ellipsenet), 'hc18_unet': read_ellipses(args.hc18)}
@@ -355,7 +358,7 @@ def main():
             for method, ellipses in ell.items():
                 if case not in ellipses:
                     continue
-                for k, seg in measure(masks, spacing, ellipses[case]).items():
+                for k, seg in measure(masks, spacing, ellipses[case], image).items():
                     rows.append(dict(case=case, observer=o, method=method, measure=k,
                                      value_mm=seg.length_mm))
             if 'cerebellum' in masks:
@@ -363,7 +366,7 @@ def main():
                                  value_mm=compute_tcd(masks['cerebellum'], spacing,
                                                       args.tcd_init, args.tcd_iters)))
             if frame is not None:
-                for k, seg in measure_frame(masks, spacing, *frame).items():
+                for k, seg in measure_frame(masks, spacing, *frame, image=image).items():
                     rows.append(dict(case=case, observer=o, method='consensus', measure=k,
                                      value_mm=seg.length_mm))
         print('done', case, '| missing ellipse:',
