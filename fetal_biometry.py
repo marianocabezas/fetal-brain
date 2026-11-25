@@ -7,14 +7,17 @@ major axis and "vertical" is perpendicular to it. All values are in mm.
 
     DTC   longest vertical segment anywhere in the cerebellum
     CM    cisterna magna cut by the major axis of the skull ellipse
-    PN    nuchal fold thickness: median, over the rays from the ellipse centre that
-          cross the fold, of the piece each ray cuts (PN_MODE = 'longest' gives the
-          longest piece instead, the definition used before)
-    CSPV  longest vertical segment anywhere in the cavum
-    CSPH  cavum cut by the major axis of the skull ellipse
+    PN    nuchal fold cut by the major axis of the skull ellipse (the midline), as
+          measured by hand. PN_MODE = 'median' (median of the cuts of the rays from
+          the ellipse centre) or 'longest' (longest of those cuts) give the earlier
+          definitions.
+    CSPV  longest vertical segment of the cavum among the positions where the
+          major axis (the midline) lies inside the cavum; the segment is the stretch
+          of cavum that contains the midline point
 
-CM and CSPH are measured on the major-axis line itself (through the ellipse
-centre); if that line misses the structure the value is NaN.
+CM and PN are measured on the major-axis line itself (through the ellipse
+centre); if that line misses the structure the value is NaN, and so is CSPV.
+The horizontal length of the cavum (CSPH) is no longer measured.
 
 Segments are contiguous runs inside the structure: a line that leaves the
 structure and comes back gives two segments, and only the longer counts.
@@ -238,7 +241,7 @@ def longest_on_rays(mask, spacing, centre):
     return seg if seg.length_mm > 0 else Segment(np.nan)
 
 
-PN_MODE = 'median'          # 'median' (default) or 'longest' (previous definition)
+PN_MODE = 'midline'         # 'midline' (default), 'median' or 'longest' (earlier definitions)
 
 
 def _runs_per_line(mask, spacing, origins, dirs, t_min, t_max, h, chunk=256):
@@ -300,14 +303,55 @@ def median_on_rays(mask, spacing, centre):
     return Segment(med, tuple(p0s[k]), tuple(p1s[k]))
 
 
-def nuchal_fold(mask, spacing, centre, mode=None):
-    """PN with the definition chosen by mode (default PN_MODE)."""
+def width_across_axis(mask, spacing, point, u, v):
+    """Longest cut of the mask perpendicular to the axis (direction v, mm), among the
+    positions where the axis line through point (direction u) lies inside the mask.
+    Each cut is the stretch of mask that contains the axis point. NaN if the axis
+    misses the mask."""
+    if not mask.any():
+        return Segment(np.nan)
+    sx, sy = spacing
+    h = STEP_PX * min(sx, sy)
+    H, W = mask.shape
+    ys, xs = np.nonzero(mask)
+    P = np.column_stack([xs * sx, ys * sy]) - np.asarray(point, float)
+    s_all, t_all = P @ u, P @ v
+    pad = max(sx, sy)
+    s = np.arange(s_all.min() - pad, s_all.max() + pad + h, h)
+    t = np.concatenate([-np.arange(h, -t_all.min() + pad + h, h)[::-1], np.arange(0.0, t_all.max() + pad + h, h)])
+    j0 = int(np.flatnonzero(t == 0.0)[0])
+    X = (point[0] + s[:, None] * u[0] + t[None, :] * v[0]) / sx
+    Y = (point[1] + s[:, None] * u[1] + t[None, :] * v[1]) / sy
+    xi, yi = np.rint(X).astype(int), np.rint(Y).astype(int)
+    ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+    inside = np.zeros(X.shape, bool)
+    inside[ok] = mask[yi[ok], xi[ok]]
+    best, best_seg = 0, Segment(np.nan)
+    for r in np.flatnonzero(inside[:, j0]):
+        row = inside[r]
+        out_left = np.flatnonzero(~row[:j0]); jl = out_left[-1] + 1 if out_left.size else 0
+        out_right = np.flatnonzero(~row[j0:]); jr = j0 + out_right[0] - 1 if out_right.size else len(t) - 1
+        n = jr - jl + 1
+        if n > best:
+            base = np.asarray(point, float) + s[r] * u
+            p0 = (base + (t[jl] - h / 2) * v) / (sx, sy)
+            p1 = (base + (t[jr] + h / 2) * v) / (sx, sy)
+            best, best_seg = n, Segment(n * h, tuple(p0), tuple(p1))
+    return best_seg
+
+
+def nuchal_fold(mask, spacing, axis_point, axis_dir, ray_centre=None, mode=None):
+    """PN with the definition chosen by mode (default PN_MODE): 'midline' cuts the
+    fold along the axis line; 'median' and 'longest' use rays from ray_centre."""
     mode = mode or PN_MODE
+    if mode == 'midline':
+        return longest_on_axis(mask, spacing, axis_point, axis_dir)
+    centre = axis_point if ray_centre is None else ray_centre
     if mode == 'longest':
         return longest_on_rays(mask, spacing, centre)
     if mode == 'median':
         return median_on_rays(mask, spacing, centre)
-    raise ValueError('PN mode must be median or longest, not %r' % mode)
+    raise ValueError('PN mode must be midline, median or longest, not %r' % mode)
 
 
 def measure(masks, spacing, ellipse):
@@ -318,9 +362,8 @@ def measure(masks, spacing, ellipse):
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
         'CM':   longest_on_axis(get('cisterna_magna'), spacing, c, u),
-        'PN':   nuchal_fold(get('nuchal_fold'), spacing, c),
-        'CSPV': longest_parallel(get('cavum'), spacing, v),
-        'CSPH': longest_on_axis(get('cavum'), spacing, c, u),
+        'PN':   nuchal_fold(get('nuchal_fold'), spacing, c, u, c),
+        'CSPV': width_across_axis(get('cavum'), spacing, c, u, v),
     }
 
 
@@ -494,7 +537,7 @@ def main():
     for case, load in jobs:
         try:
             results.append(run_case(case, *load(), ellipses, args.overlay_dir))
-            print(case, {k: round(results[-1][k], 2) for k in ('DTC', 'CM', 'PN', 'CSPV', 'CSPH')})
+            print(case, {k: round(results[-1][k], 2) for k in ('DTC', 'CM', 'PN', 'CSPV')})
         except Exception as ex:                     # report and keep going
             print('ERROR', case, ':', ex)
             results.append({'case': case, 'error': str(ex)})

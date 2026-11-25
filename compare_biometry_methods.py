@@ -4,10 +4,10 @@ Compare three ways of computing the biometries on the same segmentations
 (every observer of the inter-observer study, plus the network):
 
   ellipsenet  frame from the EllipseNet skull ellipse (skull_ellipses.csv),
-              measured with fetal_biometry.measure: DTC, CM, PN, CSPV, CSPH
+              measured with fetal_biometry.measure: DTC, CM, PN, CSPV
   hc18_unet   frame from Moritake's HC18-trained UNet + robust_fit_ellipse
               (skull_pipeline.py -> OOO_ellipse_params.csv), measured with the
-              same fetal_biometry.measure: DTC, CM, PN, CSPV, CSPH
+              same fetal_biometry.measure: DTC, CM, PN, CSPV
   com         Mariano's compute_tcd (biometrics.py): axes of the cerebellum
               through its centre of mass, chosen by minimising the bounding-box
               aspect ratio. Gives the TCD only (compared with DTC).
@@ -55,7 +55,7 @@ import pandas as pd
 from segmentation_agreement import read_xcf, read_network, staple, roi, NETWORK
 from fetal_biometry import Ellipse, measure, read_dicom, ellipse_frame_mm
 
-MEASURES = ['DTC', 'CM', 'PN', 'CSPV', 'CSPH']
+MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 METHODS = ['ellipsenet', 'hc18_unet', 'com', 'consensus']
 
 
@@ -298,16 +298,14 @@ def case_frame(case, ann, spacing, ell, tcd_init=32, tcd_iters=1000, close_deg=1
 
 def measure_frame(masks, spacing, point, u, v, pn_centre):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
-    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, Segment
+    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, width_across_axis, Segment
     empty = np.zeros((1, 1), bool)
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
         'CM':   longest_on_axis(get('cisterna_magna'), spacing, point, u),
-        'PN':   (nuchal_fold(get('nuchal_fold'), spacing, pn_centre)
-                 if pn_centre is not None else Segment(np.nan)),
-        'CSPV': longest_parallel(get('cavum'), spacing, v),
-        'CSPH': longest_on_axis(get('cavum'), spacing, point, u),
+        'PN':   nuchal_fold(get('nuchal_fold'), spacing, point, u, pn_centre),
+        'CSPV': width_across_axis(get('cavum'), spacing, point, u, v),
     }
 
 
@@ -330,8 +328,8 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--network')
     p.add_argument('--out', default='method_comparison')
-    p.add_argument('--pn', choices=['median', 'longest'], default='median',
-                   help='PN definition: median of the ray cuts (default) or the longest cut (previous)')
+    p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
+                   help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0,

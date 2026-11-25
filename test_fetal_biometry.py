@@ -4,7 +4,7 @@ import sys
 import numpy as np
 from fetal_biometry import Ellipse, measure, ellipse_frame_mm
 
-EXPECTED = dict(DTC=30.0, CM=3.0, PN=5.0, CSPV=4.0, CSPH=6.0)
+EXPECTED = dict(DTC=30.0, CM=3.0, PN=5.0, CSPV=4.0)
 
 
 def case(sx, sy, ang_deg, cm_offset=0.0):

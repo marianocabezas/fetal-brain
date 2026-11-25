@@ -45,7 +45,7 @@ DICOM="${DICOM:-Cerebel_dicom_anonim}"
 HC18="${HC18:-HC18/training_set}"
 NET_OUT="${NET_OUT:-StudyPredictions/fcn-resnet50}"
 HAND="${HAND:-hand_measurements.csv}"
-PN="${PN:-median}"     # PN definition: median (default) or longest (previous)
+PN="${PN:-midline}"    # PN definition: midline (default), median or longest (earlier)
 FORCE="${FORCE:-0}"
 
 ALL_STEPS="install ellipsenet_train ellipsenet_predict hc18unet segmentation_net agreement review casebook methods outline_check biometry_casebook overlays figures"

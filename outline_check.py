@@ -19,7 +19,7 @@ stroke. This script:
         --ellipsenet skull_ellipses.csv --hc18 OOO_ellipse_params.csv \
         --hand hand_measurements.csv --out outline_check
 
-hand_measurements.csv: case, observer, measure, value_mm (measure DTC, CM, PN, CSPV, CSPH).
+hand_measurements.csv: case, observer, measure, value_mm (measure DTC, CM, PN, CSPV; other rows are ignored).
 Layers that were painted as solid regions (not drawn as outlines) have no
 stroke width; for them only the filled version is given.
 

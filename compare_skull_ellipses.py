@@ -36,7 +36,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-MEASURES = ['DTC', 'CM', 'PN', 'CSPV', 'CSPH']
+MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 
 
 def case_id(name):

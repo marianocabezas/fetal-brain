@@ -24,14 +24,13 @@ from segmentation_agreement import STRUCTURES, NETWORK
 from compare_biometry_methods import read_ellipses, list_study, load_case, case_frame, measure_frame
 from make_casebook import gray, shrink as img_shrink, COLOURS as STRUCT_COLOURS
 
-MEASURES = ['DTC', 'CM', 'PN', 'CSPV', 'CSPH']
+MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 MCOL = {'DTC': (0.0, 0.70, 0.0), 'CM': (0.0, 0.55, 1.0), 'PN': (0.9, 0.0, 0.9),
-        'CSPV': (1.0, 0.80, 0.0), 'CSPH': (1.0, 0.45, 0.0)}
+        'CSPV': (1.0, 0.80, 0.0)}
 MDESC = {'DTC': 'DTC: longest vertical segment across the cerebellum',
          'CM': 'CM: cisterna magna cut along the skull axis',
-         'PN': 'PN: median length of the nuchal fold cut by the rays from the skull centre (the ray drawn is the one closest to the median)',
-         'CSPV': 'CSPV: longest vertical segment across the cavum',
-         'CSPH': 'CSPH: cavum cut along the skull axis'}
+         'PN': 'PN: nuchal fold cut along the skull axis (the midline)',
+         'CSPV': 'CSPV: longest vertical segment of the cavum where the skull axis crosses it'}
 
 
 def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
@@ -89,7 +88,7 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
         ax.set_xlim(x0, x1); ax.set_ylim(y1, y0)
         ax.set_xticks([]); ax.set_yticks([])
         ax.set_title('Network (segmentation)' if o == NETWORK else '%s (annotation)' % o, fontsize=10, pad=4)
-        ax.text(0.5, -0.025, '   '.join(lines[:3]) + '\n' + '   '.join(lines[3:]), transform=ax.transAxes,
+        ax.text(0.5, -0.025, '   '.join(lines[:2]) + '\n' + '   '.join(lines[2:]), transform=ax.transAxes,
                 ha='center', va='top', fontsize=7.5)
     handles = [Line2D([0], [0], color=MCOL[k], lw=2.5, label=k) for k in MEASURES] + \
               [Line2D([0], [0], color='0.4', lw=1, ls='--', label='skull axis')]
@@ -110,8 +109,8 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--hand', help='hand_measurements.csv: case, observer, measure, value_mm')
     p.add_argument('--out', default='biometry_casebook.pdf')
-    p.add_argument('--pn', choices=['median', 'longest'], default='median',
-                   help='PN definition: median of the ray cuts (default) or the longest cut (previous)')
+    p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
+                   help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0)
@@ -120,6 +119,8 @@ def main():
     fetal_biometry.PN_MODE = args.pn
     if args.pn == 'longest':
         MDESC['PN'] = 'PN: longest piece of the nuchal fold cut by a ray from the skull centre'
+    elif args.pn == 'median':
+        MDESC['PN'] = 'PN: median length of the nuchal fold cut by the rays from the skull centre'
 
     import matplotlib
     matplotlib.use('Agg')

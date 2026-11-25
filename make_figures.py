@@ -38,7 +38,7 @@ import matplotlib.pyplot as plt
 STRUCTURES = ['cerebellum', 'cisterna_magna', 'cavum', 'nuchal_fold']
 STRUCT_LABEL = {'cerebellum': 'Cerebellum', 'cisterna_magna': 'Cisterna magna',
                 'cavum': 'Cavum', 'nuchal_fold': 'Nuchal fold'}
-MEASURES = ['DTC', 'CM', 'PN', 'CSPV', 'CSPH']
+MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 METHOD_LABEL = {'ellipsenet': 'EllipseNet', 'hc18_unet': 'HC18-UNet',
                 'com': 'Centre of mass', 'consensus': 'Consensus'}
 NETWORK = 'network'
