@@ -32,5 +32,18 @@ for sx, sy, ang in [(0.1, 0.1, 0), (0.1, 0.1, 25), (0.12, 0.1, -40)]:
 r = case(0.1, 0.1, 25, cm_offset=8)
 print('cisterna magna off the axis -> CM is', r['CM'], '(expected nan)')
 ok &= np.isnan(r['CM'])
+# a cavum that the midline misses, entirely on either side of it: CSPV must be nan, not an error
+for sign in (+1, -1):
+    for dist in (3.0, 8.0):
+        H, W = 600, 800
+        e = Ellipse(400, 300, 250, 180, 0.0)
+        c, u, v = ellipse_frame_mm(e, (0.1, 0.1))
+        yy, xx = np.mgrid[0:H, 0:W]
+        P = np.stack([xx * 0.1 - c[0], yy * 0.1 - c[1]], -1)
+        U, V = P @ u, P @ v
+        cav = (abs(U - 12) <= 3) & (abs(V - sign * dist) <= 2)
+        r = measure({'cavum': cav}, (0.1, 0.1), e)['CSPV'].length_mm
+        print('cavum %s mm to the %s of the midline -> CSPV is %s (expected nan)' % (dist, 'positive side' if sign > 0 else 'negative side', r))
+        ok &= bool(np.isnan(r))
 print('SELF-TEST PASSED' if ok else 'SELF-TEST FAILED')
 sys.exit(0 if ok else 1)

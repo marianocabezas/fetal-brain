@@ -325,8 +325,10 @@ def width_across_axis(mask, spacing, point, u, v):
     s_all, t_all = P @ u, P @ v
     pad = max(sx, sy)
     s = np.arange(s_all.min() - pad, s_all.max() + pad + h, h)
-    t = np.concatenate([-np.arange(h, -t_all.min() + pad + h, h)[::-1], np.arange(0.0, t_all.max() + pad + h, h)])
-    j0 = int(np.flatnonzero(t == 0.0)[0])
+    n_neg = int(np.ceil(max(0.0, -t_all.min() + pad) / h))      # the grid always contains t = 0, the axis itself,
+    n_pos = int(np.ceil(max(0.0, t_all.max() + pad) / h))       # even if the mask lies entirely on one side
+    t = np.arange(-n_neg, n_pos + 1) * h
+    j0 = n_neg
     X = (point[0] + s[:, None] * u[0] + t[None, :] * v[0]) / sx
     Y = (point[1] + s[:, None] * u[1] + t[None, :] * v[1]) / sy
     xi, yi = np.rint(X).astype(int), np.rint(Y).astype(int)
