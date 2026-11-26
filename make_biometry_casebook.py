@@ -28,8 +28,8 @@ MEASURES = ['DTC', 'CM', 'PN', 'CSPV']
 MCOL = {'DTC': (0.0, 0.70, 0.0), 'CM': (0.0, 0.55, 1.0), 'PN': (0.9, 0.0, 0.9),
         'CSPV': (1.0, 0.80, 0.0)}
 MDESC = {'DTC': 'DTC: longest vertical segment across the cerebellum',
-         'CM': 'CM: dark interior of the cisterna magna cut along the skull axis',
-         'PN': 'PN: nuchal fold cut along the skull axis (the midline)',
+         'CM': 'CM: median length of the cisterna magna cut by the rays from the skull centre within the sector around the midline (dashed grey)',
+         'PN': 'PN: median length of the nuchal fold cut by the same rays; the ray drawn is the one closest to the median',
          'CSPV': 'CSPV: longest vertical segment of the dark interior of the cavum where the skull axis crosses it'}
 
 
@@ -74,14 +74,28 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
                 for cnt in find_contours(m[y0:y1, x0:x1].astype(float), 0.5):
                     ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color=STRUCT_COLOURS[st], lw=0.6, alpha=0.8)
         import fetal_biometry
+        cmode = fetal_biometry.CM_MODE
         if fetal_biometry.REGION == 'interior':
-            for st in ('cisterna_magna', 'cavum'):          # dark interior used for CM and CSPV
+            for st in (('cavum',) if cmode == 'sector' else ('cisterna_magna', 'cavum')):   # dark interior used
                 m = ann[o].get(st)
                 if m is not None and m.any():
                     inner = fetal_biometry.region(m, image, spacing)
                     for cnt in find_contours(inner[y0:y1, x0:x1].astype(float), 0.5):
                         ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color='white', lw=0.6, ls=':', alpha=0.9)
         ax.plot(axis_px[:, 0], axis_px[:, 1], color='white', lw=0.8, ls='--', alpha=0.7)
+        if 'sector' in (cmode, fetal_biometry.PN_MODE):    # edges of the sector of rays used for CM and PN
+            ref = ann[o].get('nuchal_fold')
+            if ref is None or not ref.any():
+                ref = ann[o].get('cisterna_magna')
+            if ref is not None and ref.any():
+                ctr = frame[3] if frame[3] is not None else frame[0]
+                d0 = fetal_biometry.sector_direction(ref, spacing, ctr, frame[1])
+                half = np.deg2rad(fetal_biometry.SECTOR_DEG)
+                c_px = np.asarray(ctr) / np.array([sx, sy])
+                for sgn in (-1, 1):
+                    a = np.arctan2(d0[1], d0[0]) + sgn * half
+                    d = np.array([np.cos(a), np.sin(a)]) / np.array([sx, sy]); d = d / np.linalg.norm(d)
+                    ax.plot([c_px[0], c_px[0] + L * d[0]], [c_px[1], c_px[1] + L * d[1]], color='0.75', lw=0.7, ls='--', alpha=0.8)
         segs = measure_frame(ann[o], spacing, *frame, image=image)
         lines = []
         for k in MEASURES:
@@ -103,7 +117,9 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
     fig.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.99, 0.985), ncol=6, fontsize=8, frameon=False)
     fig.text(0.02, 0.975, 'Case %s' % case, ha='left', va='top', fontsize=14, fontweight='bold')
     fig.text(0.02, 0.012, 'Automatic value in mm, hand measurement by the same doctor in brackets. '
-             + ('Dotted white: dark interior used for CM and CSPV. ' if __import__('fetal_biometry').REGION == 'interior' else '')
+             + ('Dotted white: dark interior used for CSPV. ' if __import__('fetal_biometry').REGION == 'interior' and __import__('fetal_biometry').CM_MODE == 'sector' else '')
+             + ('Dotted white: dark interior used for CM and CSPV. ' if __import__('fetal_biometry').REGION == 'interior' and __import__('fetal_biometry').CM_MODE == 'axis' else '')
+             + ('Dashed grey: sector of +-%g degrees around the midline used for CM and PN. ' % __import__('fetal_biometry').SECTOR_DEG if 'sector' in (__import__('fetal_biometry').CM_MODE, __import__('fetal_biometry').PN_MODE) else '')
              + '; '.join(MDESC[k] for k in MEASURES) + '.', fontsize=6.5, va='bottom', wrap=True)
     pdf.savefig(fig, dpi=150)
     plt.close(fig)
@@ -118,10 +134,11 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--hand', help='hand_measurements.csv: case, observer, measure, value_mm')
     p.add_argument('--out', default='biometry_casebook.pdf')
-    p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
-                   help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
+    p.add_argument('--cm', choices=['sector', 'axis'], default='sector', help='CM definition (see compare_biometry_methods.py)')
+    p.add_argument('--sector-deg', type=float, default=20.0, help='half-angle of the sector of rays around the midline (degrees)')
+    p.add_argument('--pn', choices=['sector', 'midline', 'median', 'longest'], default='sector', help='PN definition (see compare_biometry_methods.py)')
     p.add_argument('--region', choices=['interior', 'mask'], default='interior',
-                   help='CM and CSPV on the dark interior of the structure (default) or on the whole outline')
+                   help='CSPV (and CM with --cm axis) on the dark interior of the structure (default) or on the whole outline')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0)
@@ -129,13 +146,21 @@ def main():
     import fetal_biometry
     fetal_biometry.PN_MODE = args.pn
     fetal_biometry.REGION = args.region
+    fetal_biometry.CM_MODE = args.cm
+    fetal_biometry.SECTOR_DEG = args.sector_deg
+    if args.cm == 'axis':
+        MDESC['CM'] = ('CM: dark interior of the cisterna magna cut along the skull axis' if args.region == 'interior'
+                       else 'CM: cisterna magna cut along the skull axis')
     if args.region == 'mask':
-        MDESC['CM'] = 'CM: cisterna magna cut along the skull axis'
         MDESC['CSPV'] = 'CSPV: longest vertical segment of the cavum where the skull axis crosses it'
     if args.pn == 'longest':
         MDESC['PN'] = 'PN: longest piece of the nuchal fold cut by a ray from the skull centre'
     elif args.pn == 'median':
         MDESC['PN'] = 'PN: median length of the nuchal fold cut by the rays from the skull centre'
+    elif args.pn == 'midline':
+        MDESC['PN'] = 'PN: nuchal fold cut along the skull axis (the midline)'
+    if 'sector' in (args.cm, args.pn):
+        MDESC['CM' if args.cm == 'sector' else 'PN'] = MDESC['CM' if args.cm == 'sector' else 'PN'].replace('within the sector', 'within +-%g degrees' % args.sector_deg)
 
     import matplotlib
     matplotlib.use('Agg')

@@ -30,8 +30,24 @@ for sx, sy, ang in [(0.1, 0.1, 0), (0.1, 0.1, 25), (0.12, 0.1, -40)]:
           ', '.join('{} {:.2f}'.format(k, r[k]) for k in EXPECTED), '-> OK' if not bad else '-> WRONG %s' % bad)
     ok &= not bad
 r = case(0.1, 0.1, 25, cm_offset=8)
-print('cisterna magna off the axis -> CM is', r['CM'], '(expected nan)')
-ok &= np.isnan(r['CM'])
+print('cisterna magna 8 mm off the midline, inside the +-20 deg sector -> CM is %.2f (expected about 3.0)' % r['CM'])
+ok &= abs(r['CM'] - 3.0) <= 0.3
+r = case(0.1, 0.1, 25, cm_offset=15)
+print('cisterna magna 15 mm off the midline, outside the sector -> CM is', r['CM'], '(expected nan)')
+ok &= bool(np.isnan(r['CM']))
+# crescent-shaped structures around the skull centre with a thick oblique end: the median must not follow the end
+H, W = 600, 800
+e = Ellipse(400, 300, 250, 180, np.deg2rad(10))
+c, u, v = ellipse_frame_mm(e, (0.1, 0.1))
+yy, xx = np.mgrid[0:H, 0:W]
+P = np.stack([xx * 0.1 - c[0], yy * 0.1 - c[1]], -1)
+U, V = P @ u, P @ v
+R, A = np.hypot(U, V), np.degrees(np.arctan2(V, -U))
+cm = ((R >= 20) & (R <= 23) & (abs(A) <= 45)) | ((R >= 20) & (R <= 27) & (A > 15) & (A <= 45))
+nf = ((R >= 30) & (R <= 35) & (abs(A) <= 40)) | ((R >= 30) & (R <= 40) & (A < -16) & (A >= -40))
+r = measure({'cisterna_magna': cm, 'nuchal_fold': nf}, (0.1, 0.1), e)
+print('crescents with a thick end: CM %.2f (expected 3.0), PN %.2f (expected 5.0)' % (r['CM'].length_mm, r['PN'].length_mm))
+ok &= abs(r['CM'].length_mm - 3.0) <= 0.3 and abs(r['PN'].length_mm - 5.0) <= 0.3
 # a cavum that the midline misses, entirely on either side of it: CSPV must be nan, not an error
 for sign in (+1, -1):
     for dist in (3.0, 8.0):

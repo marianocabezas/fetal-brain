@@ -7,20 +7,21 @@ major axis and "vertical" is perpendicular to it. All values are in mm.
 
     DTC   longest vertical segment anywhere in the cerebellum
     CM    cisterna magna cut by the major axis of the skull ellipse
-    PN    nuchal fold cut by the major axis of the skull ellipse (the midline), as
-          measured by hand. PN_MODE = 'median' (median of the cuts of the rays from
-          the ellipse centre) or 'longest' (longest of those cuts) give the earlier
-          definitions.
+    CM    (as stated below) median over a sector of rays, see CM_MODE
+    PN    nuchal fold: median, over the rays from the ellipse centre within
+          +-SECTOR_DEG (20) degrees of the midline, of the piece of the whole outline
+          each ray cuts (PN_MODE = 'sector'). 'midline', 'median' (all directions)
+          and 'longest' give earlier definitions.
     CSPV  longest vertical segment of the cavum among the positions where the
           major axis (the midline) lies inside the cavum; the segment is the stretch
           of cavum that contains the midline point
 
-CM and PN are measured on the major-axis line itself (through the ellipse
-centre); if that line misses the structure the value is NaN, and so is CSPV.
+CM is measured like PN (CM_MODE = 'sector'): median of the ray cuts of the whole
+outline within +-SECTOR_DEG of the midline; CM_MODE = 'axis' cuts the structure
+along the midline (earlier definition). If the midline misses the cavum, CSPV is NaN.
 
-CM and CSPV are measured on the dark (fluid) interior of the cisterna magna and
-the cavum, not on the whole outline (REGION = 'interior', the default when the
-image is given): pixels inside the outline that are darker than an Otsu
+CSPV (and CM with CM_MODE = 'axis') is measured on the dark (fluid) interior,
+not on the whole outline (REGION = 'interior', the default when the image is given): pixels inside the outline that are darker than an Otsu
 threshold computed on the image inside the outline plus a 1 mm margin; bright
 holes smaller than 1 mm2 inside the dark region are filled and only the largest
 dark connected region is kept. REGION = 'mask' measures the whole outline.
@@ -248,7 +249,9 @@ def longest_on_rays(mask, spacing, centre):
     return seg if seg.length_mm > 0 else Segment(np.nan)
 
 
-PN_MODE = 'midline'         # 'midline' (default), 'median' or 'longest' (earlier definitions)
+PN_MODE = 'sector'          # 'sector' (default), 'midline', 'median' or 'longest' (earlier definitions)
+CM_MODE = 'sector'          # 'sector' (default) or 'axis' (cut along the midline, earlier definition)
+SECTOR_DEG = 20.0           # half-angle of the sector of rays around the midline, degrees
 
 
 def _runs_per_line(mask, spacing, origins, dirs, t_min, t_max, h, chunk=256):
@@ -394,10 +397,60 @@ def region(mask, image, spacing):
     return mask
 
 
+def sector_direction(mask, spacing, centre, axis_dir):
+    """The midline direction from centre that points towards the structure."""
+    d0 = np.asarray(axis_dir, float) / np.linalg.norm(axis_dir)
+    ys, xs = np.nonzero(mask)
+    P = np.column_stack([xs * spacing[0], ys * spacing[1]]) - np.asarray(centre, float)
+    return d0 if (P @ d0).mean() >= 0 else -d0
+
+
+def median_in_sector(mask, spacing, centre, axis_dir, half_angle_deg=None):
+    """Median, over the rays from centre within +-half_angle_deg of the midline
+    (the midline direction pointing towards the structure is the middle ray), of
+    the piece of the whole outline each ray cuts. The segment returned is the ray
+    whose piece is closest to the median, for drawing. NaN if no ray hits it."""
+    if not mask.any():
+        return Segment(np.nan)
+    half = np.deg2rad(SECTOR_DEG if half_angle_deg is None else half_angle_deg)
+    sx, sy = spacing
+    h = STEP_PX * min(sx, sy)
+    centre = np.asarray(centre, float)
+    d0 = sector_direction(mask, spacing, centre, axis_dir)
+    ys, xs = np.nonzero(mask)
+    r_max = np.hypot(xs * sx - centre[0], ys * sy - centre[1]).max() + max(sx, sy)
+    dphi = h / r_max                                   # rays at most half a pixel apart at the far end
+    n = int(np.ceil(half / dphi))
+    phi = np.arctan2(d0[1], d0[0]) + np.linspace(-half, half, 2 * n + 1)   # odd count: the midline is the middle ray
+    dirs = np.column_stack([np.cos(phi), np.sin(phi)])
+    lengths, p0s, p1s = _runs_per_line(mask, spacing, np.broadcast_to(centre, dirs.shape), dirs, 0.0, r_max, h)
+    hit = lengths > 0
+    if not hit.any():
+        return Segment(np.nan)
+    med = float(np.median(lengths[hit]))
+    k = np.flatnonzero(hit)[np.argmin(np.abs(lengths[hit] - med))]
+    return Segment(med, tuple(p0s[k]), tuple(p1s[k]))
+
+
+def cisterna_magna(mask, spacing, axis_point, axis_dir, ray_centre=None, image=None, mode=None):
+    """CM with the definition chosen by mode (default CM_MODE): 'sector' is the median
+    of the ray cuts of the whole outline within +-SECTOR_DEG of the midline; 'axis'
+    cuts the structure (dark interior if REGION = 'interior') along the midline."""
+    mode = mode or CM_MODE
+    if mode == 'sector':
+        return median_in_sector(mask, spacing, axis_point if ray_centre is None else ray_centre, axis_dir)
+    if mode == 'axis':
+        return longest_on_axis(region(mask, image, spacing), spacing, axis_point, axis_dir)
+    raise ValueError('CM mode must be sector or axis, not %r' % mode)
+
+
 def nuchal_fold(mask, spacing, axis_point, axis_dir, ray_centre=None, mode=None):
-    """PN with the definition chosen by mode (default PN_MODE): 'midline' cuts the
-    fold along the axis line; 'median' and 'longest' use rays from ray_centre."""
+    """PN with the definition chosen by mode (default PN_MODE): 'sector' is the median
+    of the ray cuts within +-SECTOR_DEG of the midline; 'midline' cuts the fold along
+    the axis line; 'median' and 'longest' use rays from ray_centre in all directions."""
     mode = mode or PN_MODE
+    if mode == 'sector':
+        return median_in_sector(mask, spacing, axis_point if ray_centre is None else ray_centre, axis_dir)
     if mode == 'midline':
         return longest_on_axis(mask, spacing, axis_point, axis_dir)
     centre = axis_point if ray_centre is None else ray_centre
@@ -405,7 +458,7 @@ def nuchal_fold(mask, spacing, axis_point, axis_dir, ray_centre=None, mode=None)
         return longest_on_rays(mask, spacing, centre)
     if mode == 'median':
         return median_on_rays(mask, spacing, centre)
-    raise ValueError('PN mode must be midline, median or longest, not %r' % mode)
+    raise ValueError('PN mode must be sector, midline, median or longest, not %r' % mode)
 
 
 def measure(masks, spacing, ellipse, image=None):
@@ -416,7 +469,7 @@ def measure(masks, spacing, ellipse, image=None):
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
-        'CM':   longest_on_axis(region(get('cisterna_magna'), image, spacing), spacing, c, u),
+        'CM':   cisterna_magna(get('cisterna_magna'), spacing, c, u, c, image),
         'PN':   nuchal_fold(get('nuchal_fold'), spacing, c, u, c),
         'CSPV': width_across_axis(region(get('cavum'), image, spacing), spacing, c, u, v),
     }

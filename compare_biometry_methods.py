@@ -298,12 +298,12 @@ def case_frame(case, ann, spacing, ell, tcd_init=32, tcd_iters=1000, close_deg=1
 
 def measure_frame(masks, spacing, point, u, v, pn_centre, image=None):
     """Same definitions as fetal_biometry.measure, with an explicit frame (mm)."""
-    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, width_across_axis, region, Segment
+    from fetal_biometry import longest_parallel, longest_on_axis, nuchal_fold, cisterna_magna, width_across_axis, region, Segment
     empty = np.zeros((1, 1), bool)
     get = lambda k: masks.get(k, empty)
     return {
         'DTC':  longest_parallel(get('cerebellum'), spacing, v),
-        'CM':   longest_on_axis(region(get('cisterna_magna'), image, spacing), spacing, point, u),
+        'CM':   cisterna_magna(get('cisterna_magna'), spacing, point, u, pn_centre, image),
         'PN':   nuchal_fold(get('nuchal_fold'), spacing, point, u, pn_centre),
         'CSPV': width_across_axis(region(get('cavum'), image, spacing), spacing, point, u, v),
     }
@@ -328,10 +328,13 @@ def main():
     p.add_argument('--hc18', required=True)
     p.add_argument('--network')
     p.add_argument('--out', default='method_comparison')
-    p.add_argument('--pn', choices=['midline', 'median', 'longest'], default='midline',
-                   help='PN definition: cut along the midline (default), median or longest of the ray cuts (earlier)')
+    p.add_argument('--cm', choices=['sector', 'axis'], default='sector',
+                   help='CM definition: median of the ray cuts within +-sector-deg of the midline (default) or the cut along the midline')
+    p.add_argument('--sector-deg', type=float, default=20.0, help='half-angle of the sector of rays around the midline (degrees)')
+    p.add_argument('--pn', choices=['sector', 'midline', 'median', 'longest'], default='sector',
+                   help='PN definition: median of the ray cuts within +-sector-deg of the midline (default); midline, median or longest (earlier)')
     p.add_argument('--region', choices=['interior', 'mask'], default='interior',
-                   help='CM and CSPV on the dark interior of the structure (default) or on the whole outline')
+                   help='CSPV (and CM with --cm axis) on the dark interior of the structure (default) or on the whole outline')
     p.add_argument('--tcd-iters', type=int, default=1000)
     p.add_argument('--tcd-init', type=int, default=32)
     p.add_argument('--close-deg', type=float, default=10.0,
@@ -339,6 +342,8 @@ def main():
     args = p.parse_args()
     import fetal_biometry
     fetal_biometry.PN_MODE = args.pn
+    fetal_biometry.CM_MODE = args.cm
+    fetal_biometry.SECTOR_DEG = args.sector_deg
     fetal_biometry.REGION = args.region
     os.makedirs(args.out, exist_ok=True)
 
