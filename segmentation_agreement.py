@@ -157,6 +157,26 @@ def read_xcf_raw(path):
     return out
 
 
+PRIORITY = ('cerebellum', 'cisterna_magna', 'nuchal_fold')   # where outlines overlap, the pixel goes to the first
+
+
+def apply_priority(masks):
+    """Where outlines overlap, keep the pixel only in the first structure of
+    PRIORITY: the cerebellum, then the cisterna magna, then the nuchal fold."""
+    taken = None
+    for k in PRIORITY:
+        m = masks.get(k)
+        if m is None:
+            continue
+        if taken is None:
+            taken = np.zeros(m.shape, bool)
+        if m.shape != taken.shape:
+            continue
+        masks[k] = m & ~taken
+        taken |= m
+    return masks
+
+
 def read_xcf(path, warn=None, log=None):
     from gimpformats.gimpXcfDocument import GimpDocument
     doc = GimpDocument(path)
@@ -165,7 +185,7 @@ def read_xcf(path, warn=None, log=None):
     if not W or not H:                         # fall back on the image layer
         img = [l for l in layers if '.dcm' in str(l.name).lower()] or layers[-1:]
         H, W = np.asarray(img[0].image).shape[:2]
-    return masks_from_layers(layers, (int(H), int(W)), warn, log)
+    return apply_priority(masks_from_layers(layers, (int(H), int(W)), warn, log))
 
 
 def largest_piece(m, info=None):

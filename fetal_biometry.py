@@ -492,7 +492,8 @@ def load_xcf_case(xcf_folder, dicom_folder, case):
     img, spacing = read_dicom(os.path.join(dicom_folder, case + '.dcm'))
     masks = {k: binary_fill_holes(np.array(layers[l])[..., -1] > 0)
              for k, l in XCF_LAYERS.items() if l in layers}
-    return img, spacing, masks, None
+    from segmentation_agreement import apply_priority     # overlapping outlines: cerebellum, then CM, then nuchal fold
+    return img, spacing, apply_priority(masks), None
 
 
 def load_masks_row(row):
@@ -507,7 +508,8 @@ def load_masks_row(row):
                 skull = m > 0
             else:
                 masks[k] = fill_mask(m)
-    return img, spacing, masks, skull
+    from segmentation_agreement import apply_priority     # overlapping outlines: cerebellum, then CM, then nuchal fold
+    return img, spacing, apply_priority(masks), skull
 
 
 # ----------------------------------------------------------------- overlay
