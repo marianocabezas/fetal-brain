@@ -9,7 +9,7 @@ major axis and "vertical" is perpendicular to it. All values are in mm.
     CM    cisterna magna cut by the major axis of the skull ellipse
     CM    (as stated below) median over a sector of rays, see CM_MODE
     PN    nuchal fold: median, over the rays from the ellipse centre within
-          +-SECTOR_DEG (20) degrees of the midline, of the piece of the whole outline
+          +-SECTOR_DEG (10) degrees of the midline, of the piece of the whole outline
           each ray cuts (PN_MODE = 'sector'). 'midline', 'median' (all directions)
           and 'longest' give earlier definitions.
     CSPV  longest vertical segment of the cavum among the positions where the
@@ -251,7 +251,7 @@ def longest_on_rays(mask, spacing, centre):
 
 PN_MODE = 'sector'          # 'sector' (default), 'midline', 'median' or 'longest' (earlier definitions)
 CM_MODE = 'sector'          # 'sector' (default) or 'axis' (cut along the midline, earlier definition)
-SECTOR_DEG = 20.0           # half-angle of the sector of rays around the midline, degrees
+SECTOR_DEG = 10.0           # half-angle of the sector of rays around the midline, degrees
 
 
 def _runs_per_line(mask, spacing, origins, dirs, t_min, t_max, h, chunk=256):

@@ -30,7 +30,7 @@ for sx, sy, ang in [(0.1, 0.1, 0), (0.1, 0.1, 25), (0.12, 0.1, -40)]:
           ', '.join('{} {:.2f}'.format(k, r[k]) for k in EXPECTED), '-> OK' if not bad else '-> WRONG %s' % bad)
     ok &= not bad
 r = case(0.1, 0.1, 25, cm_offset=8)
-print('cisterna magna 8 mm off the midline, inside the +-20 deg sector -> CM is %.2f (expected about 3.0)' % r['CM'])
+print('cisterna magna 8 mm off the midline, partly inside the +-10 deg sector -> CM is %.2f (expected about 3.0)' % r['CM'])
 ok &= abs(r['CM'] - 3.0) <= 0.3
 r = case(0.1, 0.1, 25, cm_offset=15)
 print('cisterna magna 15 mm off the midline, outside the sector -> CM is', r['CM'], '(expected nan)')

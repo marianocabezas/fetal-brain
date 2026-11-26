@@ -75,13 +75,6 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
                     ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color=STRUCT_COLOURS[st], lw=0.6, alpha=0.8)
         import fetal_biometry
         cmode = fetal_biometry.CM_MODE
-        if fetal_biometry.REGION == 'interior':
-            for st in (('cavum',) if cmode == 'sector' else ('cisterna_magna', 'cavum')):   # dark interior used
-                m = ann[o].get(st)
-                if m is not None and m.any():
-                    inner = fetal_biometry.region(m, image, spacing)
-                    for cnt in find_contours(inner[y0:y1, x0:x1].astype(float), 0.5):
-                        ax.plot(cnt[:, 1] + x0, cnt[:, 0] + y0, color='white', lw=0.6, ls=':', alpha=0.9)
         ax.plot(axis_px[:, 0], axis_px[:, 1], color='white', lw=0.8, ls='--', alpha=0.7)
         if 'sector' in (cmode, fetal_biometry.PN_MODE):    # edges of the sector of rays used for CM and PN
             ref = ann[o].get('nuchal_fold')
@@ -117,8 +110,6 @@ def page(pdf, case, image, spacing, ann, frame, hand, pad=60):
     fig.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.99, 0.985), ncol=6, fontsize=8, frameon=False)
     fig.text(0.02, 0.975, 'Case %s' % case, ha='left', va='top', fontsize=14, fontweight='bold')
     fig.text(0.02, 0.012, 'Automatic value in mm, hand measurement by the same doctor in brackets. '
-             + ('Dotted white: dark interior used for CSPV. ' if __import__('fetal_biometry').REGION == 'interior' and __import__('fetal_biometry').CM_MODE == 'sector' else '')
-             + ('Dotted white: dark interior used for CM and CSPV. ' if __import__('fetal_biometry').REGION == 'interior' and __import__('fetal_biometry').CM_MODE == 'axis' else '')
              + ('Dashed grey: sector of +-%g degrees around the midline used for CM and PN. ' % __import__('fetal_biometry').SECTOR_DEG if 'sector' in (__import__('fetal_biometry').CM_MODE, __import__('fetal_biometry').PN_MODE) else '')
              + '; '.join(MDESC[k] for k in MEASURES) + '.', fontsize=6.5, va='bottom', wrap=True)
     pdf.savefig(fig, dpi=150)
@@ -135,7 +126,7 @@ def main():
     p.add_argument('--hand', help='hand_measurements.csv: case, observer, measure, value_mm')
     p.add_argument('--out', default='biometry_casebook.pdf')
     p.add_argument('--cm', choices=['sector', 'axis'], default='sector', help='CM definition (see compare_biometry_methods.py)')
-    p.add_argument('--sector-deg', type=float, default=20.0, help='half-angle of the sector of rays around the midline (degrees)')
+    p.add_argument('--sector-deg', type=float, default=10.0, help='half-angle of the sector of rays around the midline (degrees)')
     p.add_argument('--pn', choices=['sector', 'midline', 'median', 'longest'], default='sector', help='PN definition (see compare_biometry_methods.py)')
     p.add_argument('--region', choices=['interior', 'mask'], default='interior',
                    help='CSPV (and CM with --cm axis) on the dark interior of the structure (default) or on the whole outline')

@@ -47,7 +47,7 @@ NET_OUT="${NET_OUT:-StudyPredictions/fcn-resnet50}"
 HAND="${HAND:-hand_measurements.csv}"
 PN="${PN:-sector}"     # PN definition: sector (default), midline, median or longest (earlier)
 CM="${CM:-sector}"     # CM definition: sector (default) or axis (earlier)
-SECTOR_DEG="${SECTOR_DEG:-20}"   # half-angle of the sector of rays around the midline
+SECTOR_DEG="${SECTOR_DEG:-10}"   # half-angle of the sector of rays around the midline
 REGION="${REGION:-interior}"   # CM and CSPV on the dark interior (default) or the whole outline (mask)
 FORCE="${FORCE:-0}"
 

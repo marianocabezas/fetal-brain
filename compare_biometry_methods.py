@@ -330,7 +330,7 @@ def main():
     p.add_argument('--out', default='method_comparison')
     p.add_argument('--cm', choices=['sector', 'axis'], default='sector',
                    help='CM definition: median of the ray cuts within +-sector-deg of the midline (default) or the cut along the midline')
-    p.add_argument('--sector-deg', type=float, default=20.0, help='half-angle of the sector of rays around the midline (degrees)')
+    p.add_argument('--sector-deg', type=float, default=10.0, help='half-angle of the sector of rays around the midline (degrees)')
     p.add_argument('--pn', choices=['sector', 'midline', 'median', 'longest'], default='sector',
                    help='PN definition: median of the ray cuts within +-sector-deg of the midline (default); midline, median or longest (earlier)')
     p.add_argument('--region', choices=['interior', 'mask'], default='interior',
